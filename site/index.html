@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Bounce Blocks">
+<meta name="theme-color" content="#0e0b1a">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" href="icon-192.png">
+<title>Bounce Blocks</title>
+<style>
+  :root { --bg:#0e0b1a; --panel:#17122b; --text:#f3eefc; --muted:#a99cc7; --accent:#ffd54a; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--text);
+    font-family:-apple-system, system-ui, "Segoe UI", Roboto, sans-serif;
+    overscroll-behavior:none; user-select:none; -webkit-user-select:none; -webkit-touch-callout:none; }
+  body { display:flex; flex-direction:column; align-items:center;
+    padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+  #hud, #bar { width:100%; max-width:var(--w,480px); display:flex; align-items:center; justify-content:space-between; padding:8px 12px; }
+  #hud { font-weight:800; font-size:22px; }
+  .stat { display:flex; align-items:center; gap:6px; }
+  .stat small { font-size:12px; color:var(--muted); font-weight:600; text-transform:uppercase; letter-spacing:.05em; }
+  #wrap { flex:1; width:100%; display:flex; align-items:center; justify-content:center; min-height:0; }
+  canvas { display:block; touch-action:none; border-top:2px solid #e9e4f5; border-bottom:2px solid #e9e4f5; }
+  button { font:inherit; color:var(--text); background:var(--panel); border:1px solid #3a2f5c; border-radius:12px;
+    padding:8px 14px; font-weight:700; font-size:16px; cursor:pointer; }
+  button:active { transform:scale(.96); }
+  button:disabled { opacity:.35; }
+  .icon { width:46px; height:42px; padding:0; font-size:20px; }
+  #bar { gap:8px; min-height:58px; }
+  #bar .grow { flex:1; text-align:center; color:var(--muted); font-size:13px; }
+  .overlay { position:fixed; inset:0; background:rgba(8,6,16,.86); display:none; align-items:center; justify-content:center; z-index:10; padding:20px; }
+  .overlay.show { display:flex; }
+  .card { background:var(--panel); border:1px solid #3a2f5c; border-radius:18px; padding:22px; width:100%; max-width:360px;
+    max-height:90vh; overflow:auto; text-align:center; }
+  .card h2 { margin:0 0 6px; font-size:26px; }
+  .card p { color:var(--muted); margin:6px 0 16px; }
+  .card .btns { display:flex; flex-direction:column; gap:10px; }
+  .card .btns button { padding:12px; font-size:17px; }
+  .primary { background:var(--accent); color:#1a1300; border-color:var(--accent); }
+  .legend { text-align:left; font-size:14px; line-height:1.35; }
+  .legend div { display:flex; gap:10px; align-items:flex-start; margin:8px 0; }
+  .legend .ic { flex:0 0 34px; height:34px; border-radius:50%; display:flex; align-items:center; justify-content:center; font-size:18px; font-weight:800; }
+  .legend h3 { margin:14px 0 4px; font-size:15px; color:var(--accent); }
+  .good { color:#7ef0a8; } .bad { color:#ff7a8a; }
+</style>
+</head>
+<body>
+  <div id="hud">
+    <div class="stat"><small>Level</small><span id="level">1</span></div>
+    <div class="stat"><small>Best</small><span id="best">1</span></div>
+    <button class="icon" id="pauseBtn" aria-label="Menu">❚❚</button>
+  </div>
+  <div id="wrap"><canvas id="c"></canvas></div>
+  <div id="bar">
+    <button class="icon" id="undoBtn" aria-label="Undo last shot">↶</button>
+    <div class="grow" id="hint">Drag to aim, let go to fire</div>
+    <button class="icon" id="fastBtn" aria-label="Speed up">»</button>
+    <button class="icon" id="recallBtn" aria-label="Recall balls">⤓</button>
+  </div>
+
+  <div class="overlay" id="menu"><div class="card">
+    <h2>Bounce Blocks</h2>
+    <p id="menuInfo"></p>
+    <div class="btns">
+      <button class="primary" id="resumeBtn">Resume</button>
+      <button id="helpBtn">How to play</button>
+      <button id="newBtn">New game</button>
+    </div>
+  </div></div>
+
+  <div class="overlay" id="confirm"><div class="card">
+    <h2>Start again?</h2>
+    <p>Your current game will be lost.</p>
+    <div class="btns">
+      <button class="primary" id="confirmYes">Yes, new game</button>
+      <button id="confirmNo">Cancel</button>
+    </div>
+  </div></div>
+
+  <div class="overlay" id="over"><div class="card">
+    <h2>Game over</h2>
+    <p id="overInfo"></p>
+    <div class="btns">
+      <button class="primary" id="againBtn">Play again</button>
+      <button id="overUndoBtn">Undo last shot</button>
+    </div>
+  </div></div>
+
+  <div class="overlay" id="help"><div class="card">
+    <h2>How to play</h2>
+    <div class="legend">
+      <p>Drag anywhere to aim, let go to fire. Each hit takes 1 off a block. Blocks move down one row every turn. If one reaches the bottom, the game ends.</p>
+      <p>Your game saves after every turn. Close the app any time and it carries on where you left off.</p>
+      <h3>Helpful</h3>
+      <div><span class="ic" style="background:#1d3b2c">◎</span><span><b>+1 ball</b>: an extra ball from next turn.</span></div>
+      <div><span class="ic" style="background:#4a3d0a">⚡</span><span><b>Lightning</b>: every pass hits each block along its line (row, column or both).</span></div>
+      <div><span class="ic" style="background:#4a1b3d">🎲</span><span><b>Scatter</b>: sends the ball off in a random upward direction.</span></div>
+      <div><span class="ic" style="background:#4d2410">🔥</span><span><b>Fireball</b>: that ball does double damage (stacks up to ×8).</span></div>
+      <div><span class="ic" style="background:#103a4a">🛟</span><span><b>Extra life</b>: that ball bounces off the floor 2 more times instead of stopping.</span></div>
+      <div><span class="ic" style="background:#2b2a55">🔀</span><span><b>Splitter</b>: splits the ball in two for this turn.</span></div>
+      <div><span class="ic" style="background:#173450">❄️</span><span><b>Freeze</b>: blocks don't move down after this turn.</span></div>
+      <div><span class="ic" style="background:#1d3b2c">½</span><span><b>Halver</b>: halves the blocks around it.</span></div>
+      <div><span class="ic" style="background:#3a2a10">💣</span><span><b>Bomb block</b>: when destroyed, hits all 8 neighbours with its starting value.</span></div>
+      <h3>Avoid</h3>
+      <div><span class="ic" style="background:#000;border:2px solid #9b6bff">●</span><span><b>Black hole</b>: swallows any ball that touches it, for the rest of the turn. Stays until it scrolls off.</span></div>
+      <div><span class="ic" style="background:#5a1020">×2</span><span><b>Doubler</b>: doubles the blocks around it.</span></div>
+      <p>Specials are used up at the end of a turn once touched. <b>»</b> speeds things up, <b>⤓</b> calls the balls back, <b>↶</b> undoes your last shot.</p>
+    </div>
+    <div class="btns"><button class="primary" id="helpClose">Got it</button></div>
+  </div></div>
+
+<script src="game.js"></script>
+<script>
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+  }
+</script>
+</body>
+</html>
