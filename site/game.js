@@ -189,6 +189,7 @@ function destroy(b) {
     flashes.push({ c: b.c - 1, r: b.r - 1, w: 3, h: 3, color: '255,200,80', t: 0.4 });
     burst(b.c + 0.5, b.r + 0.5, '#ff6a2a', 30);
     shake = 0.25;
+    if (ufoActive() && Math.abs(S.ufo.x - (b.c + 0.5)) < 2.6 && Math.abs(S.ufo.y - (b.r + 0.5)) < 2.6) ufoDestroyed();
     for (let r = b.r - 2; r <= b.r + 2; r++) for (let c = b.c - 2; c <= b.c + 2; c++) {
       const n = blockAt(c, r); if (!n) continue;
       const inner = Math.abs(r - b.r) <= 1 && Math.abs(c - b.c) <= 1;
@@ -248,7 +249,7 @@ function removeItem(it) { const i = S.items.indexOf(it); if (i >= 0) S.items.spl
 function boardCleared() {
   clearedThisTurn = true;
   S.barrels++;
-  banner = { t: 0, life: 2.8 };
+  banner = { t: 0, life: 2.8, title: 'BOARD CLEARED!', sub: '+1 Double barrel ⇈' };
   const cols = ['#ffd54a', '#ff7ad9', '#7ef0a8', '#5fd4ff', '#ff8a3d', '#b9a8ff', '#fff'];
   for (let i = 0; i < 160; i++) {
     parts.push({ x: Math.random() * W, y: -0.3 - Math.random() * 2, vx: (Math.random() - 0.5) * 2,
@@ -273,6 +274,127 @@ function explodeRocket(k) {
       color: palette[i % palette.length], spark: true });
   }
   flashes.push({ c: k.x - 0.6, r: k.y - 0.6, w: 1.2, h: 1.2, color: '255,255,255', t: 0.12 });
+}
+
+// ---------- UFO hazard ----------
+// From level 25 a flying saucer can arrive. It wanders slowly over the board for a
+// few turns; balls that enter its tractor beam are pulled up and abducted.
+// A bomb going off near it shoots it down.
+const UFO_FROM = 25, BEAM_LEN = 4.2, BEAM_SPREAD = 0.6;
+let abducted = [];
+function maybeSpawnUfo() {
+  if (S.ufo || S.level < UFO_FROM || !chance(0.08)) return;
+  const left = chance(0.5);
+  S.ufo = { x: left ? -1.5 : W + 1.5, y: 1 + Math.random() * 2, tx: 1.5 + Math.random() * (W - 3),
+    ty: 1.5 + Math.random() * 3, turns: 3 + rnd(3), t: 0 };
+  banner = { t: 0, life: 2.6, title: 'UFO INCOMING!', sub: 'Its beam steals balls. Bombs shoot it down.', hue: 110 };
+}
+function ufoActive() { const u = S.ufo; return u && !u.leaving && u.x > 0.3 && u.x < W - 0.3; }
+function updateUfo(dt) {
+  const u = S.ufo; if (!u) return;
+  u.t = (u.t || 0) + dt;
+  if (u.leaving) {
+    u.vy = (u.vy || 0) - 7 * dt; u.y += u.vy * dt;
+    if (Math.random() < 0.6) parts.push({ x: u.x + (Math.random() - 0.5) * 0.6, y: u.y + 0.2, vx: 0, vy: 1, t: 0.35, color: '#9dff7a' });
+    if (u.y < -2) S.ufo = null;
+    return;
+  }
+  const dx = u.tx - u.x, dy = u.ty - u.y, d = Math.hypot(dx, dy);
+  const entering = u.x < 0.3 || u.x > W - 0.3;
+  const sp = entering ? 3.2 : 0.55;
+  if (entering && Math.random() < 0.7) parts.push({ x: u.x - Math.sign(dx) * 0.6, y: u.y, vx: -Math.sign(dx) * 0.5, vy: 0, t: 0.3, color: '#cfe8ff' });
+  if (d < 0.08) { u.tx = 0.9 + Math.random() * (W - 1.8); u.ty = 1.2 + Math.random() * (ROWS - 5.5); }
+  else {
+    // ease in and out between waypoints
+    const m = Math.min(d, sp * dt * Math.min(1, 0.35 + d / 1.5));
+    u.x += dx / d * m; u.y += dy / d * m; u.vx = dx / d * sp;
+  }
+}
+// tractor beam: a cone below the saucer
+function tractor(o, h) {
+  if (!ufoActive()) return false;
+  const u = S.ufo, dx = u.x - o.x, dy = u.y - o.y, d = Math.hypot(dx, dy);
+  if (d < 0.4) {
+    o.dead = true;
+    abducted.push({ x: o.x, y: o.y, t: 0.4, color: o.color || '#fff' });
+    return true;
+  }
+  const below = -dy;
+  if (below > 0 && below < BEAM_LEN && Math.abs(dx) < below * BEAM_SPREAD + 0.35) {
+    const a = 30 * (1 - below / BEAM_LEN) + 8;
+    o.vx += dx / d * a * h; o.vy += dy / d * a * h;
+    const sp = Math.hypot(o.vx, o.vy); o.vx *= SPEED / sp; o.vy *= SPEED / sp;
+  }
+  return false;
+}
+function ufoDestroyed() {
+  const u = S.ufo;
+  S.ufo = null; S.barrels = (S.barrels || 0) + 1;
+  shake = 0.6;
+  burst(u.x, u.y, '#ffffff', 30); burst(u.x, u.y, '#9dff7a', 30); burst(u.x, u.y, '#ffb347', 30);
+  for (let i = 0; i < 24; i++) {
+    const a = Math.random() * Math.PI * 2, sp = 1 + Math.random() * 3;
+    parts.push({ x: u.x, y: u.y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 1, t: 1 + Math.random(),
+      color: i % 2 ? '#aab3c5' : '#6b7385', rot: Math.random() * 6, vr: (Math.random() - 0.5) * 14, conf: true });
+  }
+  flashes.push({ c: u.x - 1.5, r: u.y - 1.5, w: 3, h: 3, color: '200,255,170', t: 0.4 });
+  banner = { t: 0, life: 2.6, title: 'UFO DOWN!', sub: '+1 Double barrel ⇈' };
+}
+
+function drawBeam(u, time) {
+  const run = mode === 'run', top = u.y + 0.12, bot = u.y + BEAM_LEN;
+  const w0 = 0.35, w1 = BEAM_LEN * BEAM_SPREAD + 0.35;
+  const g = ctx.createLinearGradient(0, top, 0, bot);
+  const a = (run ? 0.32 : 0.16) + 0.05 * Math.sin(time / 120);
+  g.addColorStop(0, `rgba(157,255,122,${a})`); g.addColorStop(1, 'rgba(157,255,122,0)');
+  ctx.fillStyle = g;
+  ctx.beginPath(); ctx.moveTo(u.x - w0, top); ctx.lineTo(u.x + w0, top); ctx.lineTo(u.x + w1, bot); ctx.lineTo(u.x - w1, bot); ctx.closePath(); ctx.fill();
+  // rings rising up the beam
+  ctx.lineWidth = 0.03;
+  for (let k = 0; k < 4; k++) {
+    const ph = ((time / 900) + k / 4) % 1, y = bot - ph * (bot - top), w = w0 + (w1 - w0) * (y - top) / (bot - top);
+    ctx.strokeStyle = `rgba(200,255,180,${(run ? 0.5 : 0.25) * ph})`;
+    ctx.beginPath(); ctx.ellipse(u.x, y, w * 0.95, 0.07 + 0.05 * (1 - ph), 0, 0, Math.PI * 2); ctx.stroke();
+  }
+}
+function drawUfo(u, time) {
+  const bob = Math.sin(time / 380) * 0.07, x = u.x, y = u.y + bob;
+  const tilt = u.leaving ? 0 : Math.max(-0.18, Math.min(0.18, (u.vx || 0) * 0.12));
+  ctx.save(); ctx.translate(x, y); ctx.rotate(tilt);
+  // glow
+  const glow = ctx.createRadialGradient(0, 0.05, 0.1, 0, 0.05, 0.9);
+  glow.addColorStop(0, 'rgba(157,255,122,0.25)'); glow.addColorStop(1, 'rgba(157,255,122,0)');
+  ctx.fillStyle = glow; ctx.beginPath(); ctx.arc(0, 0.05, 0.9, 0, Math.PI * 2); ctx.fill();
+  // dome with pilot
+  const dome = ctx.createRadialGradient(-0.08, -0.25, 0.02, 0, -0.12, 0.32);
+  dome.addColorStop(0, 'rgba(230,250,255,0.95)'); dome.addColorStop(1, 'rgba(90,170,220,0.55)');
+  ctx.fillStyle = '#7dff6a';
+  ctx.beginPath(); ctx.ellipse(0, -0.15, 0.1, 0.12, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#111';
+  const blink = (time % 3000) < 120 ? 0.005 : 0.035;
+  ctx.beginPath(); ctx.ellipse(-0.04, -0.16, 0.025, blink, -0.4, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(0.04, -0.16, 0.025, blink, 0.4, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = dome; ctx.beginPath(); ctx.ellipse(0, -0.06, 0.28, 0.3, 0, Math.PI, 0); ctx.fill();
+  // hull
+  const hull = ctx.createLinearGradient(0, -0.15, 0, 0.17);
+  hull.addColorStop(0, '#eef2f8'); hull.addColorStop(0.5, '#9aa3b5'); hull.addColorStop(1, '#4b5263');
+  ctx.fillStyle = hull; ctx.beginPath(); ctx.ellipse(0, 0, 0.58, 0.16, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#3a4050'; ctx.beginPath(); ctx.ellipse(0, 0.1, 0.32, 0.09, 0, 0, Math.PI); ctx.fill();
+  // chasing rim lights
+  for (let i = 0; i < 7; i++) {
+    const a = Math.PI * (0.08 + 0.84 * i / 6), lx = -Math.cos(a) * 0.46, ly = Math.sin(a) * 0.08;
+    const on = Math.floor(time / 110) % 7 === i;
+    ctx.fillStyle = on ? '#fff' : `hsl(${(time / 8 + i * 50) % 360},90%,60%)`;
+    ctx.beginPath(); ctx.arc(lx, ly, on ? 0.05 : 0.035, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.restore();
+  // turns left
+  if (!u.leaving && u.turns > 0) {
+    for (let i = 0; i < u.turns; i++) {
+      ctx.fillStyle = 'rgba(157,255,122,0.9)';
+      ctx.beginPath(); ctx.arc(x + (i - (u.turns - 1) / 2) * 0.14, y + 0.33, 0.04, 0, Math.PI * 2); ctx.fill();
+    }
+  }
 }
 
 // ---------- turn flow ----------
@@ -310,6 +432,8 @@ function endTurn() {
     });
     spawnRow();
   }
+  if (S.ufo && !S.ufo.leaving && --S.ufo.turns <= 0) S.ufo.leaving = true;
+  maybeSpawnUfo();
   rebuildMap();
   mode = S.blocks.some(b => b.r >= ROWS) ? 'over' : 'aim';
   save();
@@ -328,6 +452,7 @@ function undo() {
 // ---------- simulation ----------
 function tick(dt) {
   runTime += dt;
+  updateUfo(dt);
   if (queue > 0) {
     launchTimer -= dt;
     if (launchTimer <= 0) {
@@ -357,6 +482,7 @@ function stepBall(o, h) {
   if (o.x < R) { o.x = R; o.vx = Math.abs(o.vx); }
   if (o.x > W - R) { o.x = W - R; o.vx = -Math.abs(o.vx); }
   if (o.y < R) { o.y = R; o.vy = Math.abs(o.vy); }
+  if (tractor(o, h)) return;
   for (let k = 0; k < 2; k++) {
     const hit = findHit(o.x, o.y);
     if (!hit) break;
@@ -487,6 +613,7 @@ function draw(time) {
 
   // items
   for (const it of S.items) drawItem(it, time);
+  if (ufoActive()) drawBeam(S.ufo, time);
 
   // flashes and beams
   for (const f of flashes) { ctx.fillStyle = `rgba(${f.color},${f.t * 1.5})`; ctx.fillRect(f.c, f.r, f.w, f.h); }
@@ -543,6 +670,14 @@ function draw(time) {
     for (const p of pts) { ctx.globalAlpha = 0.15 + 0.85 * p[2]; ctx.beginPath(); ctx.arc(p[0], p[1], 0.05, 0, Math.PI * 2); ctx.fill(); }
     ctx.globalAlpha = 1;
   }
+  for (const a of abducted) {
+    const u = S.ufo, f = a.t / 0.4;
+    const ax = u ? u.x + (a.x - u.x) * f : a.x, ay = u ? u.y + (a.y - u.y) * f : a.y;
+    ctx.fillStyle = a.color; ctx.globalAlpha = f;
+    ctx.beginPath(); ctx.arc(ax, ay, R * (0.3 + 0.7 * f), 0, Math.PI * 2); ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+  if (S.ufo) drawUfo(S.ufo, time);
   for (const k of rockets) {
     ctx.fillStyle = k.color;
     for (let i = 0; i < k.trail.length; i += 2) {
@@ -580,9 +715,10 @@ function drawBanner() {
   ctx.globalAlpha = alpha;
   ctx.fillStyle = 'rgba(14,11,26,0.55)'; ctx.fillRect(0, FLOOR * 0.36, W, 2.2);
   ctx.translate(W / 2, FLOOR * 0.36 + 1.1); ctx.scale(pop, pop); ctx.translate(-W / 2, -(FLOOR * 0.36 + 1.1));
-  const hue = (t * 240) % 360;
-  text('BOARD CLEARED!', W / 2, FLOOR * 0.36 + 0.8, 0.62, NUM, `hsl(${hue},95%,70%)`);
-  text('+1 Double barrel ⇈', W / 2, FLOOR * 0.36 + 1.55, 0.34, '700 SIZE -apple-system, system-ui, sans-serif', '#ffd54a');
+  const hue = banner.hue != null ? banner.hue : (t * 240) % 360;
+  const light = banner.hue != null ? 62 + 10 * Math.sin(t * 10) : 70;
+  text(banner.title, W / 2, FLOOR * 0.36 + 0.8, banner.title.length > 14 ? 0.56 : 0.62, NUM, `hsl(${hue},95%,${light}%)`);
+  text(banner.sub, W / 2, FLOOR * 0.36 + 1.55, banner.sub.length > 24 ? 0.24 : 0.34, '700 SIZE -apple-system, system-ui, sans-serif', '#ffd54a');
   ctx.restore();
 }
 
@@ -702,7 +838,7 @@ $('undoBtn').onclick = undo;
 $('fastBtn').onclick = () => { fast = !fast; updateHud(); };
 $('recallBtn').onclick = recall;
 $('dblBtn').onclick = () => { if (mode === 'aim' && S.barrels > 0) { armed = !armed; updateHud(); } };
-function resetRun() { rockets = []; balls = []; queue = 0; beams = []; parts = []; flashes = []; aim = null; banner = null; armed = false; }
+function resetRun() { abducted = []; rockets = []; balls = []; queue = 0; beams = []; parts = []; flashes = []; aim = null; banner = null; armed = false; }
 
 document.addEventListener('visibilitychange', () => { if (document.hidden && mode === 'run') { /* simulation simply pauses */ } });
 window.addEventListener('resize', resize);
@@ -741,6 +877,8 @@ function frame(t) {
       return true;
     });
     if (shake > 0) shake -= dt;
+    if (mode !== 'run') updateUfo(dt);
+    abducted = abducted.filter(a => (a.t -= dt) > 0);
   }
   draw(t);
   requestAnimationFrame(frame);
