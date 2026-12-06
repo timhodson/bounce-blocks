@@ -37,7 +37,7 @@ let mode = 'aim'; // aim | run | over
 let balls = [], queue = 0, launchTimer = 0, aimDir = null, firstLand = null;
 let runTime = 0, realTime = 0, speedMult = 1, fast = false, acc = 0, collected = 0, freezeNext = false;
 let beams = [], parts = [], flashes = [];
-let paused = false;
+let paused = false, shake = 0, shx = 0, shy = 0;
 let armed = false, doubleShot = false, clearedThisTurn = false, banner = null;
 
 function newGame() {
@@ -67,7 +67,7 @@ function spawnRow() {
     let hp = chance(0.25) ? L * 2 : L;
     const b = { id: S.nextId++, c, r: 0, hp, shape: 'sq' };
     if (L > 2 && chance(0.15)) { b.shape = 'tri'; b.o = rnd(4); }
-    else if (L > 3 && chance(0.07)) { b.bomb = Math.max(2, Math.ceil(hp / 2)); }
+    else if (L > 3 && chance(0.09)) { b.bomb = L; b.bv = 2; }
     S.blocks.push(b);
   }
   // always one +1 ball
@@ -94,7 +94,8 @@ function load() {
   try {
     const d = JSON.parse(localStorage.getItem(SAVE_KEY));
     if (d && d.S && Array.isArray(d.S.blocks)) {
-      S = d.S; S.barrels = S.barrels || 0; undoSnap = d.undo || null; mode = d.over ? 'over' : 'aim';
+      S = d.S; S.barrels = S.barrels || 0;
+      for (const b of S.blocks) if (b.bomb && !b.bv) { b.bomb = Math.max(b.bomb * 2, 2); b.bv = 2; } undoSnap = d.undo || null; mode = d.over ? 'over' : 'aim';
       return true;
     }
   } catch (e) {}
@@ -181,9 +182,15 @@ function destroy(b) {
   if (S.blocks.length === 0 && mode === 'run' && !clearedThisTurn) boardCleared();
   burst(b.c + 0.5, b.r + 0.5, b.bomb ? '#ffb347' : colorFor(b), b.bomb ? 26 : 12);
   if (b.bomb) {
-    flashes.push({ c: b.c - 1, r: b.r - 1, w: 3, h: 3, color: '255,160,60', t: 0.3 });
-    for (let r = b.r - 1; r <= b.r + 1; r++) for (let c = b.c - 1; c <= b.c + 1; c++) {
-      const n = blockAt(c, r); if (n) damage(n, b.bomb);
+    // two-ring blast: the 8 neighbours take 3x the bomb's level, the ring beyond takes 1x
+    flashes.push({ c: b.c - 2, r: b.r - 2, w: 5, h: 5, color: '255,120,40', t: 0.25 });
+    flashes.push({ c: b.c - 1, r: b.r - 1, w: 3, h: 3, color: '255,200,80', t: 0.4 });
+    burst(b.c + 0.5, b.r + 0.5, '#ff6a2a', 30);
+    shake = 0.25;
+    for (let r = b.r - 2; r <= b.r + 2; r++) for (let c = b.c - 2; c <= b.c + 2; c++) {
+      const n = blockAt(c, r); if (!n) continue;
+      const inner = Math.abs(r - b.r) <= 1 && Math.abs(c - b.c) <= 1;
+      damage(n, inner ? b.bomb * 3 : b.bomb);
     }
   }
 }
@@ -420,7 +427,9 @@ function blockHue(b) {
 function colorFor(b) { return `hsl(${blockHue(b)},75%,${b.flash > 0 ? 70 : 48}%)`; }
 
 function draw(time) {
-  ctx.setTransform(dpr * scale, 0, 0, dpr * scale, 0, 0);
+  const sk = shake > 0 ? shake * 0.35 * scale * dpr : 0;
+  shx = (Math.random() - 0.5) * sk; shy = (Math.random() - 0.5) * sk;
+  ctx.setTransform(dpr * scale, 0, 0, dpr * scale, shx, shy);
   const g = ctx.createLinearGradient(0, 0, 0, FLOOR);
   g.addColorStop(0, '#2a1052'); g.addColorStop(1, '#130b26');
   ctx.fillStyle = g; ctx.fillRect(0, 0, W, FLOOR);
@@ -530,7 +539,7 @@ function drawBanner() {
 // glyph's actual ink, so emoji and numbers sit in the middle on every platform.
 function text(str, x, y, size, font, color) {
   ctx.save();
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.setTransform(dpr, 0, 0, dpr, shx, shy);
   ctx.font = font.replace('SIZE', (size * scale).toFixed(1) + 'px');
   ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
   const m = ctx.measureText(str);
@@ -673,6 +682,7 @@ function frame(t) {
       return (p.t -= dt) > 0;
     });
     if (banner && (banner.t += dt) > banner.life) banner = null;
+    if (shake > 0) shake -= dt;
   }
   draw(t);
   requestAnimationFrame(frame);
