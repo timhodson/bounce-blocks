@@ -15,18 +15,18 @@ const SAVE_KEY = 'bounceblocks.save.v1';
 const BEST_KEY = 'bounceblocks.best.v1';
 
 const ITEMS = {
-  plus:    { good: true },
-  zapH:    { good: true, icon: '⚡', bg: '#4a3d0a' },
-  zapV:    { good: true, icon: '⚡', bg: '#4a3d0a' },
-  zapX:    { good: true, icon: '⚡', bg: '#5c4a00' },
-  scatter: { good: true, icon: '🎲', bg: '#4a1b3d' },
-  fire:    { good: true, icon: '🔥', bg: '#4d2410' },
-  life:    { good: true, icon: '🛟', bg: '#103a4a' },
-  split:   { good: true, icon: '🔀', bg: '#2b2a55' },
-  freeze:  { good: true, icon: '❄️', bg: '#173450' },
-  halve:   { good: true, text: '½', bg: '#1d3b2c', fg: '#7ef0a8' },
+  plus:    { good: true, tint: '#7ef0a8' },
+  zapH:    { good: true, tint: '#ffd54a', icon: '⚡', bg: '#4a3d0a' },
+  zapV:    { good: true, tint: '#ffd54a', icon: '⚡', bg: '#4a3d0a' },
+  zapX:    { good: true, tint: '#ffd54a', icon: '⚡', bg: '#5c4a00' },
+  scatter: { good: true, tint: '#ff7ad9', icon: '🎲', bg: '#4a1b3d' },
+  fire:    { good: true, tint: '#ff8a3d', icon: '🔥', bg: '#4d2410' },
+  life:    { good: true, tint: '#5fd4ff', icon: '🛟', bg: '#103a4a' },
+  split:   { good: true, tint: '#b9a8ff', icon: '🔀', bg: '#2b2a55' },
+  freeze:  { good: true, tint: '#9ad7ff', icon: '❄️', bg: '#173450' },
+  halve:   { good: true, tint: '#7ef0a8', text: '½', bg: '#1d3b2c', fg: '#7ef0a8' },
   hole:    { good: false },
-  double:  { good: false, text: '×2', bg: '#5a1020', fg: '#ff8a9a' },
+  double:  { good: false, tint: '#ff4a6a', text: '×2', bg: '#5a1020', fg: '#ff8a9a' },
 };
 
 // ---------- state ----------
@@ -35,7 +35,7 @@ let undoSnap = null;
 let best = +(localStorage.getItem(BEST_KEY) || 1);
 let mode = 'aim'; // aim | run | over
 let balls = [], queue = 0, launchTimer = 0, aimDir = null, firstLand = null;
-let runTime = 0, fast = false, acc = 0, collected = 0, freezeNext = false;
+let runTime = 0, realTime = 0, speedMult = 1, fast = false, acc = 0, collected = 0, freezeNext = false;
 let beams = [], parts = [], flashes = [];
 let paused = false;
 
@@ -239,8 +239,8 @@ function fire(dx, dy) {
   const l = Math.hypot(dx, dy);
   aimDir = [dx / l, dy / l];
   queue = S.balls; launchTimer = 0; balls = []; firstLand = null;
-  runTime = 0; acc = 0; collected = 0; freezeNext = false;
-  mode = 'run';
+  runTime = 0; realTime = 0; acc = 0; collected = 0; freezeNext = false;
+  mode = 'run'; speedMult = 1;
   rebuildMap();
   updateHud();
 }
@@ -293,6 +293,7 @@ function tick(dt) {
   const steps = Math.ceil(SPEED * dt / (R * 0.5));
   const h = dt / steps;
   for (const o of balls) {
+    (o.trail ||= []).push(o.x, o.y); if (o.trail.length > 12) o.trail.splice(0, 2);
     for (let s = 0; s < steps && !o.dead && !o.done; s++) stepBall(o, h);
   }
   balls = balls.filter(o => !o.dead && !o.done);
@@ -312,6 +313,7 @@ function stepBall(o, h) {
     if (vn < 0) {
       o.vx -= 2 * vn * hit.nx; o.vy -= 2 * vn * hit.ny;
       fixAngle(o);
+      o.color = hit.b.bomb ? '#ffb347' : `hsl(${blockHue(hit.b)},90%,68%)`;
       damage(hit.b, o.power);
     }
   }
@@ -324,13 +326,18 @@ function stepBall(o, h) {
     const d = Math.hypot(o.x - (it.c + 0.5), o.y - (it.r + 0.5));
     const hitR = it.kind === 'hole' ? ITEM_R * 0.9 + R : ITEM_R + R;
     if (d < hitR) {
-      if (!o.inside.has(it.id)) { o.inside.add(it.id); triggerItem(it, o); if (o.dead) return; }
+      if (!o.inside.has(it.id)) { o.inside.add(it.id); if (ITEMS[it.kind].tint) o.color = ITEMS[it.kind].tint; triggerItem(it, o); if (o.dead) return; }
     } else if (o.inside.has(it.id)) o.inside.delete(it.id);
   }
 }
 
 // aim preview: trace a ghost ball until a little after its first bounce off a block
+function aimLength() {
+  // about 14 cells at the start, shrinking to 2.5 cells by around level 100
+  return Math.max(2.5, 14 - (S.level - 1) * 0.115);
+}
 function tracePath(dx, dy) {
+  const maxLen = aimLength();
   const l = Math.hypot(dx, dy);
   const o = { x: S.launchX, y: FLOOR - R, vx: dx / l, vy: dy / l };
   const pts = [[o.x, o.y]];
@@ -351,6 +358,7 @@ function tracePath(dx, dy) {
     if (b && bounced < 0 && o.y < 1) bounced = i;
     if (i % 6 === 0) pts.push([o.x, o.y]);
     if (bounced >= 0 && i - bounced > 40) break;
+    if (i * step > maxLen) break;
     if (o.y > FLOOR - R) break;
   }
   return pts;
@@ -379,11 +387,11 @@ function resize() {
   document.documentElement.style.setProperty('--w', Math.max(320, W * scale) + 'px');
 }
 
-function colorFor(b) {
+function blockHue(b) {
   const t = Math.max(0, Math.min(1, b.hp / (S.level * 2)));
-  const hue = (50 - t * 95 + 360) % 360;
-  return `hsl(${hue},75%,${b.flash > 0 ? 70 : 48}%)`;
+  return (50 - t * 95 + 360) % 360;
 }
+function colorFor(b) { return `hsl(${blockHue(b)},75%,${b.flash > 0 ? 70 : 48}%)`; }
 
 function draw(time) {
   ctx.setTransform(dpr * scale, 0, 0, dpr * scale, 0, 0);
@@ -414,12 +422,11 @@ function draw(time) {
     ctx.lineWidth = 0.05; ctx.strokeStyle = b.bomb ? '#ffb347' : 'rgba(255,255,255,0.35)'; ctx.stroke();
     let [tx, ty] = b.shape === 'tri' ? polyCentroid(p) : [b.c + 0.5, b.r + 0.5];
     if (b.bomb) {
-      ctx.font = `0.3px ${EMOJI}`; ctx.fillText('💣', b.c + 0.5, b.r + 0.3);
+      text('💣', b.c + 0.5, b.r + 0.3, 0.26, 'SIZE ' + EMOJI);
       ty = b.r + 0.68;
     }
     const s = String(b.hp);
-    ctx.font = `800 ${s.length > 3 ? 0.26 : b.shape === 'tri' ? 0.28 : 0.36}px -apple-system, system-ui, sans-serif`;
-    ctx.fillStyle = '#fff'; ctx.fillText(s, tx, ty + 0.02);
+    text(s, tx, ty, s.length > 3 ? 0.24 : b.shape === 'tri' ? 0.26 : 0.34, NUM, '#fff');
   }
 
   // items
@@ -442,7 +449,14 @@ function draw(time) {
       ctx.beginPath(); ctx.arc(o.x, o.y, R * 1.7, 0, Math.PI * 2);
       ctx.fillStyle = o.power > 1 ? 'rgba(255,120,40,0.45)' : 'rgba(80,200,255,0.45)'; ctx.fill();
     }
-    ctx.beginPath(); ctx.arc(o.x, o.y, R, 0, Math.PI * 2); ctx.fillStyle = '#fff'; ctx.fill();
+    const col = o.color || '#fff';
+    if (o.trail) for (let i = 0; i < o.trail.length; i += 2) {
+      const f = (i + 2) / (o.trail.length + 2);
+      ctx.globalAlpha = 0.35 * f; ctx.fillStyle = col;
+      ctx.beginPath(); ctx.arc(o.trail[i], o.trail[i + 1], R * (0.5 + 0.5 * f), 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    ctx.beginPath(); ctx.arc(o.x, o.y, R, 0, Math.PI * 2); ctx.fillStyle = col; ctx.fill();
   }
 
   // launcher, aim
@@ -452,19 +466,36 @@ function draw(time) {
   if (mode === 'run' && firstLand != null) {
     ctx.beginPath(); ctx.arc(firstLand, FLOOR - R, R, 0, Math.PI * 2); ctx.fillStyle = 'rgba(255,255,255,0.6)'; ctx.fill();
   }
-  ctx.font = `700 0.3px -apple-system, system-ui, sans-serif`; ctx.fillStyle = '#e9e4f5';
   const n = mode === 'run' ? queue : S.balls;
   if (n > 0) {
     const lx = Math.max(0.35, Math.min(W - 0.35, S.launchX));
-    ctx.fillText('×' + n, lx, FLOOR - R - 0.32);
+    text('×' + n, lx, FLOOR - R - 0.34, 0.26, NUM, '#e9e4f5');
   }
   if (mode === 'aim' && aim && aim.valid) {
     const pts = tracePath(aim.dx, aim.dy);
     ctx.fillStyle = 'rgba(255,255,255,0.85)';
-    pts.forEach((p, i) => { if (i === 0) return; ctx.beginPath(); ctx.arc(p[0], p[1], 0.05 * (1 - i / (pts.length + 8)), 0, Math.PI * 2); ctx.fill(); });
+    pts.forEach((p, i) => { if (i === 0) return; ctx.globalAlpha = Math.min(1, 1.6 * (1 - i / pts.length)); ctx.beginPath(); ctx.arc(p[0], p[1], 0.05, 0, Math.PI * 2); ctx.fill(); });
+    ctx.globalAlpha = 1;
   }
 }
 
+// Draw text centred on (x, y) in cell units. Works in device pixels and centres on the
+// glyph's actual ink, so emoji and numbers sit in the middle on every platform.
+function text(str, x, y, size, font, color) {
+  ctx.save();
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.font = font.replace('SIZE', (size * scale).toFixed(1) + 'px');
+  ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+  const m = ctx.measureText(str);
+  const w = m.actualBoundingBoxRight - m.actualBoundingBoxLeft;
+  const h = m.actualBoundingBoxAscent + m.actualBoundingBoxDescent;
+  const px = x * scale - w / 2 + m.actualBoundingBoxLeft;
+  const py = y * scale + h / 2 - m.actualBoundingBoxDescent;
+  if (color) ctx.fillStyle = color;
+  ctx.fillText(str, px, py);
+  ctx.restore();
+}
+const NUM = '800 SIZE -apple-system, system-ui, sans-serif';
 const EMOJI = '"Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif';
 function drawItem(it, time) {
   const x = it.c + 0.5, y = it.r + 0.5, def = ITEMS[it.kind];
@@ -485,8 +516,8 @@ function drawItem(it, time) {
   } else {
     ctx.beginPath(); ctx.arc(x, y, 0.3 * pulse, 0, Math.PI * 2); ctx.fillStyle = def.bg; ctx.fill();
     ctx.lineWidth = 0.035; ctx.strokeStyle = def.good ? 'rgba(255,255,255,0.5)' : '#ff4a6a'; ctx.stroke();
-    if (def.icon) { ctx.font = `0.3px ${EMOJI}`; ctx.fillText(def.icon, x, y + 0.02); }
-    else { ctx.font = `800 0.28px -apple-system, system-ui, sans-serif`; ctx.fillStyle = def.fg; ctx.fillText(def.text, x, y + 0.02); }
+    if (def.icon) text(def.icon, x, y, 0.3, 'SIZE ' + EMOJI);
+    else text(def.text, x, y, 0.26, NUM, def.fg);
     if (it.kind === 'zapH' || it.kind === 'zapX') { ctx.fillStyle = '#ffd54a'; ctx.fillRect(x - 0.27, y + 0.2, 0.54, 0.04); }
     if (it.kind === 'zapV' || it.kind === 'zapX') { ctx.fillStyle = '#ffd54a'; ctx.fillRect(x + 0.2, y - 0.27, 0.04, 0.54); }
   }
@@ -532,6 +563,7 @@ function updateHud() {
   $('undoBtn').style.display = mode === 'run' ? 'none' : '';
   $('fastBtn').style.background = fast ? '#ffd54a' : '';
   $('fastBtn').style.color = fast ? '#1a1300' : '';
+  $('fastBtn').textContent = speedMult > 1.05 && mode === 'run' ? speedMult.toFixed(1).replace('.0', '') + '×' : '»';
   $('hint').textContent = mode === 'run' ? '' : mode === 'over' ? 'Game over' : 'Drag to aim, let go to fire';
 }
 function showOver() {
@@ -567,9 +599,11 @@ function frame(t) {
   let dt = Math.min(0.05, (t - last) / 1000); last = t;
   if (document.hidden) dt = 0;
   if (!paused && mode === 'run') {
-    let mult = fast ? 3 : 1;
-    if (runTime > 7) mult *= 2;
-    if (runTime > 15) mult *= 2;
+    realTime += dt;
+    // after 10s start speeding up slowly: 1.5x at 15s, 2x at 20s, capped at 2.5x
+    const auto = Math.min(2.5, 1 + Math.max(0, realTime - 10) / 10);
+    const mult = Math.min(4, auto * (fast ? 2 : 1));
+    if (Math.abs(mult - speedMult) > 0.05) { speedMult = mult; updateHud(); }
     acc += dt * mult;
     let n = 0;
     while (acc >= TICK && n < 120 && mode === 'run') { tick(TICK); acc -= TICK; n++; }
