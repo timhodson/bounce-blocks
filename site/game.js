@@ -383,17 +383,20 @@ function stepBall(o, h) {
 }
 
 // aim preview: trace a ghost ball until a little after its first bounce off a block
-function aimLength() {
-  // about 14 cells at the start, shrinking to 2.5 cells by around level 100
-  return Math.max(2.5, 14 - (S.level - 1) * 0.115);
+function afterBounceLength() {
+  // how far the line carries on after its first bounce:
+  // about 4 cells at the start, shrinking to 0.5 by around level 100
+  return Math.max(0.5, 4 - (S.level - 1) * 0.035);
 }
+// Trace a ghost ball. The line always reaches its first wall or block; the part
+// after that bounce gets shorter as the levels go up. Each point is [x, y, fade].
 function tracePath(dx, dy) {
-  const maxLen = aimLength();
+  const after = afterBounceLength(), step = 0.04;
   const l = Math.hypot(dx, dy);
   const o = { x: S.launchX, y: FLOOR - R, vx: dx / l, vy: dy / l };
-  const pts = [[o.x, o.y]];
-  let bounced = -1, step = 0.04;
-  for (let i = 0; i < 900; i++) {
+  const pts = [];
+  let bounced = -1;
+  for (let i = 1; i < 1200; i++) {
     o.x += o.vx * step; o.y += o.vy * step;
     let b = false;
     if (o.x < R) { o.x = R; o.vx = Math.abs(o.vx); b = true; }
@@ -404,13 +407,12 @@ function tracePath(dx, dy) {
       o.x += hit.nx * hit.pen; o.y += hit.ny * hit.pen;
       const vn = o.vx * hit.nx + o.vy * hit.ny;
       if (vn < 0) { o.vx -= 2 * vn * hit.nx; o.vy -= 2 * vn * hit.ny; }
-      if (bounced < 0) bounced = i;
+      b = true;
     }
-    if (b && bounced < 0 && o.y < 1) bounced = i;
-    if (i % 6 === 0) pts.push([o.x, o.y]);
-    if (bounced >= 0 && i - bounced > 40) break;
-    if (i * step > maxLen) break;
-    if (o.y > FLOOR - R) break;
+    if (b && bounced < 0) { bounced = i; pts.push([o.x, o.y, 1]); continue; }
+    const past = bounced < 0 ? 0 : (i - bounced) * step;
+    if (past > after || o.y > FLOOR - R) break;
+    if (i % 6 === 0) pts.push([o.x, o.y, bounced < 0 ? 1 : 1 - past / after]);
   }
   return pts;
 }
@@ -537,7 +539,7 @@ function draw(time) {
   if (mode === 'aim' && aim && aim.valid) {
     const pts = tracePath(aim.dx, aim.dy);
     ctx.fillStyle = 'rgba(255,255,255,0.85)';
-    pts.forEach((p, i) => { if (i === 0) return; ctx.globalAlpha = Math.min(1, 1.6 * (1 - i / pts.length)); ctx.beginPath(); ctx.arc(p[0], p[1], 0.05, 0, Math.PI * 2); ctx.fill(); });
+    for (const p of pts) { ctx.globalAlpha = 0.15 + 0.85 * p[2]; ctx.beginPath(); ctx.arc(p[0], p[1], 0.05, 0, Math.PI * 2); ctx.fill(); }
     ctx.globalAlpha = 1;
   }
   for (const k of rockets) {
