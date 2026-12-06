@@ -37,6 +37,7 @@ let mode = 'aim'; // aim | run | over
 let balls = [], queue = 0, launchTimer = 0, aimDir = null, firstLand = null;
 let runTime = 0, realTime = 0, speedMult = 1, fast = false, acc = 0, collected = 0, freezeNext = false;
 let beams = [], parts = [], flashes = [];
+let rockets = [];
 let paused = false, shake = 0, shx = 0, shy = 0;
 let armed = false, doubleShot = false, clearedThisTurn = false, banner = null;
 
@@ -254,6 +255,23 @@ function boardCleared() {
       rot: Math.random() * 6, vr: (Math.random() - 0.5) * 12, conf: true });
   }
   for (let k = 0; k < 5; k++) burst(1 + Math.random() * 5, 2 + Math.random() * 6, cols[k], 18);
+  // every ball in play shoots up and bursts like a firework; the turn then ends
+  balls.forEach((o, i) => {
+    if (i < 40) rockets.push({ x: o.x, y: o.y, vx: (Math.random() - 0.5) * 1.5, vy: -3 - Math.random() * 3,
+      fuse: 0.25 + Math.random() * 0.9, color: o.color && o.color !== '#fff' ? o.color : cols[i % cols.length], trail: [] });
+    else burst(o.x, o.y, cols[i % cols.length], 6);
+    o.dead = true;
+  });
+  queue = 0;
+}
+function explodeRocket(k) {
+  const n = 46, palette = [k.color, '#fff', k.color, '#ffd54a'];
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * Math.PI * 2 + Math.random() * 0.2, sp = 2.2 + Math.random() * 1.6;
+    parts.push({ x: k.x, y: k.y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, t: 0.9 + Math.random() * 0.7,
+      color: palette[i % palette.length], spark: true });
+  }
+  flashes.push({ c: k.x - 0.6, r: k.y - 0.6, w: 1.2, h: 1.2, color: '255,255,255', t: 0.12 });
 }
 
 // ---------- turn flow ----------
@@ -403,7 +421,7 @@ function burst(x, y, color, n) {
     const a = Math.random() * Math.PI * 2, s = 1 + Math.random() * 3;
     parts.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, t: 0.4 + Math.random() * 0.3, color });
   }
-  if (parts.length > 600) parts.splice(0, parts.length - 600);
+  if (parts.length > 1800) parts.splice(0, parts.length - 1800);
 }
 
 // ---------- rendering ----------
@@ -480,6 +498,9 @@ function draw(time) {
     if (p.conf) {
       ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.rot); ctx.scale(1, Math.cos(p.rot * 1.7));
       ctx.fillRect(-0.08, -0.04, 0.16, 0.08); ctx.restore();
+    } else if (p.spark) {
+      ctx.beginPath(); ctx.arc(p.x, p.y, 0.045, 0, Math.PI * 2); ctx.fill();
+      ctx.globalAlpha *= 0.4; ctx.fillRect(p.x - p.vx * 0.04, p.y - p.vy * 0.04, 0.05, 0.05);
     } else ctx.fillRect(p.x - 0.04, p.y - 0.04, 0.08, 0.08);
   }
   ctx.globalAlpha = 1;
@@ -518,6 +539,15 @@ function draw(time) {
     ctx.fillStyle = 'rgba(255,255,255,0.85)';
     pts.forEach((p, i) => { if (i === 0) return; ctx.globalAlpha = Math.min(1, 1.6 * (1 - i / pts.length)); ctx.beginPath(); ctx.arc(p[0], p[1], 0.05, 0, Math.PI * 2); ctx.fill(); });
     ctx.globalAlpha = 1;
+  }
+  for (const k of rockets) {
+    ctx.fillStyle = k.color;
+    for (let i = 0; i < k.trail.length; i += 2) {
+      ctx.globalAlpha = 0.5 * (i + 2) / (k.trail.length + 2);
+      ctx.beginPath(); ctx.arc(k.trail[i], k.trail[i + 1], 0.04, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.globalAlpha = 1; ctx.fillStyle = '#fff';
+    ctx.beginPath(); ctx.arc(k.x, k.y, R * 0.8, 0, Math.PI * 2); ctx.fill();
   }
   if (banner) drawBanner();
 }
@@ -669,7 +699,7 @@ $('undoBtn').onclick = undo;
 $('fastBtn').onclick = () => { fast = !fast; updateHud(); };
 $('recallBtn').onclick = recall;
 $('dblBtn').onclick = () => { if (mode === 'aim' && S.barrels > 0) { armed = !armed; updateHud(); } };
-function resetRun() { balls = []; queue = 0; beams = []; parts = []; flashes = []; aim = null; banner = null; armed = false; }
+function resetRun() { rockets = []; balls = []; queue = 0; beams = []; parts = []; flashes = []; aim = null; banner = null; armed = false; }
 
 document.addEventListener('visibilitychange', () => { if (document.hidden && mode === 'run') { /* simulation simply pauses */ } });
 window.addEventListener('resize', resize);
@@ -696,10 +726,17 @@ function frame(t) {
     flashes = flashes.filter(f => (f.t -= dt) > 0);
     parts = parts.filter(p => {
       p.x += p.vx * dt; p.y += p.vy * dt;
-      if (p.conf) { p.vy = Math.min(p.vy + 3 * dt, 3); p.rot += p.vr * dt; p.vx *= 0.99; } else p.vy += 6 * dt;
+      if (p.spark) { p.vx *= 0.96; p.vy = p.vy * 0.96 + 2.2 * dt; }
+      else if (p.conf) { p.vy = Math.min(p.vy + 3 * dt, 3); p.rot += p.vr * dt; p.vx *= 0.99; } else p.vy += 6 * dt;
       return (p.t -= dt) > 0;
     });
     if (banner && (banner.t += dt) > banner.life) banner = null;
+    rockets = rockets.filter(k => {
+      k.trail.push(k.x, k.y); if (k.trail.length > 16) k.trail.splice(0, 2);
+      k.x += k.vx * dt; k.y += k.vy * dt; k.vy += 2 * dt;
+      if ((k.fuse -= dt) <= 0 || k.y < 0.3) { explodeRocket(k); return false; }
+      return true;
+    });
     if (shake > 0) shake -= dt;
   }
   draw(t);
