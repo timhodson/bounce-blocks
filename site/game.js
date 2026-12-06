@@ -10,7 +10,7 @@ const TICK = 1 / 120;         // physics step
 const LAUNCH_GAP = 0.075;     // seconds between balls
 const M = 0.04;               // gap around each block
 const ITEM_R = 0.3;           // trigger radius of specials
-const strip = (k, v) => (k === 'poly' || k === 'flash') ? undefined : v;
+const strip = (k, v) => (k === 'poly' || k === 'flash' || k === 'squash') ? undefined : v;
 const SAVE_KEY = 'bounceblocks.save.v1';
 const BEST_KEY = 'bounceblocks.best.v1';
 
@@ -26,6 +26,8 @@ const ITEMS = {
   freeze:  { good: true, tint: '#9ad7ff', icon: '❄️', bg: '#173450' },
   halve:   { good: true, tint: '#7ef0a8', text: '½', bg: '#1d3b2c', fg: '#7ef0a8' },
   hole:    { good: false },
+  portalIn:  { good: true, tint: '#ff9a3d' },
+  portalOut: { good: true, tint: '#5fd4ff' },
   double:  { good: false, tint: '#ff4a6a', text: '×2', bg: '#5a1020', fg: '#ff8a9a' },
 };
 
@@ -37,12 +39,12 @@ let mode = 'aim'; // aim | run | over
 let balls = [], queue = 0, launchTimer = 0, aimDir = null, firstLand = null;
 let runTime = 0, realTime = 0, speedMult = 1, fast = false, acc = 0, collected = 0, freezeNext = false;
 let beams = [], parts = [], flashes = [];
-let rockets = [];
+let rockets = [], portalTurn = 0;
 let paused = false, shake = 0, shx = 0, shy = 0;
 let armed = false, doubleShot = false, clearedThisTurn = false, banner = null;
 
 function newGame() {
-  S = { level: 1, balls: 1, launchX: W / 2, nextId: 1, blocks: [], items: [], barrels: 0 };
+  S = { level: 1, balls: 1, launchX: W / 2, nextId: 1, blocks: [], items: [], barrels: 0, robots: [] };
   armed = false;
   spawnRow();
   rebuildMap();
@@ -70,6 +72,7 @@ function spawnRow() {
     const b = { id: S.nextId++, c, r: 0, hp, shape: 'sq' };
     if (L > 2 && chance(0.15)) { b.shape = 'tri'; b.o = rnd(4); }
     else if (L > 3 && chance(0.09)) { b.bomb = L; b.bv = 2; }
+    else if (L >= 15 && chance(0.05)) { b.robot = hp; }
     S.blocks.push(b);
   }
   // always one +1 ball
@@ -81,8 +84,24 @@ function spawnRow() {
       ['zapH', 10], ['zapV', 10], ['zapX', L > 10 ? 4 : 0], ['scatter', 8], ['fire', 7],
       ['life', 6], ['split', 6], ['freeze', L > 6 ? 3 : 0], ['halve', L > 5 ? 4 : 0],
       ['hole', L > 7 ? 5 + Math.min(10, L / 10) : 0], ['double', L > 4 ? 5 + Math.min(10, L / 10) : 0],
+      ['portal', L >= 10 ? 5 : 0],
     ];
-    S.items.push({ id: S.nextId++, c: cols[i++], r: 0, kind: pickWeighted(table) });
+    const kind = pickWeighted(table), c = cols[i++];
+    if (kind === 'portal') spawnPortals(c);
+    else S.items.push({ id: S.nextId++, c, r: 0, kind });
+  }
+}
+// an entry portal in the new row, plus one or two exits in empty cells further down
+function spawnPortals(c) {
+  S.items.push({ id: S.nextId++, c, r: 0, kind: 'portalIn' });
+  const free = [];
+  for (let r = 1; r <= ROWS - 4; r++) for (let x = 0; x < COLS; x++) {
+    if (!S.blocks.some(b => b.c === x && b.r === r) && !S.items.some(it => it.c === x && it.r === r)) free.push([x, r]);
+  }
+  const n = chance(0.3) ? 2 : 1;
+  for (let k = 0; k < n && free.length; k++) {
+    const [x, r] = free.splice(rnd(free.length), 1)[0];
+    S.items.push({ id: S.nextId++, c: x, r, kind: 'portalOut' });
   }
 }
 
@@ -96,7 +115,7 @@ function load() {
   try {
     const d = JSON.parse(localStorage.getItem(SAVE_KEY));
     if (d && d.S && Array.isArray(d.S.blocks)) {
-      S = d.S; S.barrels = S.barrels || 0;
+      S = d.S; S.barrels = S.barrels || 0; S.robots = S.robots || [];
       for (const b of S.blocks) if (b.bomb && !b.bv) { b.bomb = Math.max(b.bomb * 2, 2); b.bv = 2; } undoSnap = d.undo || null; mode = d.over ? 'over' : 'aim';
       return true;
     }
@@ -181,6 +200,7 @@ function destroy(b) {
   if (i < 0) return;
   S.blocks.splice(i, 1);
   cellMap.delete(b.r * COLS + b.c);
+  if (b.robot) spawnRobot(b);
   if (S.blocks.length === 0 && mode === 'run' && !clearedThisTurn) boardCleared();
   burst(b.c + 0.5, b.r + 0.5, b.bomb ? '#ffb347' : colorFor(b), b.bomb ? 26 : 12);
   if (b.bomb) {
@@ -239,6 +259,17 @@ function triggerItem(it, ball) {
       for (const b of areaBlocks(it.c, it.r)) { b.hp *= 2; b.flash = 0.2; }
       flashes.push({ c: it.c - 1, r: it.r - 1, w: 3, h: 3, color: '255,70,100', t: 0.35 });
       removeItem(it); break;
+    case 'portalIn': {
+      // send balls to the exit portals in turn, so they are shared out equally
+      const outs = S.items.filter(i => i.kind === 'portalOut');
+      if (!outs.length) break;
+      const dst = outs[portalTurn++ % outs.length];
+      burst(ball.x, ball.y, '#ff9a3d', 6);
+      ball.x = dst.c + 0.5; ball.y = dst.r + 0.5; ball.trail = [];
+      ball.inside.add(dst.id);
+      burst(ball.x, ball.y, '#5fd4ff', 6);
+      break;
+    }
     case 'hole':
       ball.dead = true; burst(ball.x, ball.y, '#9b6bff', 5); break;
   }
@@ -274,6 +305,111 @@ function explodeRocket(k) {
       color: palette[i % palette.length], spark: true });
   }
   flashes.push({ c: k.x - 0.6, r: k.y - 0.6, w: 1.2, h: 1.2, color: '255,255,255', t: 0.12 });
+}
+
+// ---------- robots ----------
+// A robot block that is destroyed turns into a robot. While balls are flying it hops
+// from block to block, stomping each one it lands on. It runs out after 8 stomps.
+const HOP = 0.42;
+function spawnRobot(b) {
+  S.robots = S.robots || [];
+  S.robots.push({ id: S.nextId++, c: b.c, r: b.r, left: 8, power: Math.max(1, Math.ceil(b.robot / 2)), cd: 0.6, born: 0 });
+  flashes.push({ c: b.c - 0.2, r: b.r - 0.2, w: 1.4, h: 1.4, color: '143,211,255', t: 0.35 });
+  burst(b.c + 0.5, b.r + 0.5, '#8fd3ff', 20);
+}
+function robotTarget(rb) {
+  const near = [];
+  for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) {
+    if (!dr && !dc) continue;
+    const b = blockAt(rb.c + dc, rb.r + dr); if (b) near.push(b);
+  }
+  if (near.length) { const b = near[rnd(near.length)]; return [b.c, b.r]; }
+  if (blockAt(rb.c, rb.r)) return [rb.c, rb.r];           // nothing next door: stomp again
+  let best = null, bd = Infinity;                           // walk towards the nearest block
+  for (const b of S.blocks) { const d = Math.hypot(b.c - rb.c, b.r - rb.r); if (d < bd) { bd = d; best = b; } }
+  if (!best) return null;
+  return [rb.c + Math.sign(best.c - rb.c), rb.r + Math.sign(best.r - rb.r)];
+}
+function robotLand(rb) {
+  const b = blockAt(rb.c, rb.r);
+  if (b) {
+    b.squash = 0.25; rb.left--;
+    burst(rb.c + 0.5, rb.r + 0.2, '#cfd8e6', 8);
+    damage(b, rb.power);
+  }
+  rb.hop = null; rb.cd = 0.18;
+}
+function updateRobots(dt) {
+  if (!S.robots || !S.robots.length) return;
+  for (const rb of S.robots) {
+    rb.born = Math.min(1, (rb.born || 0) + dt * 2.5);
+    if (rb.hop) { if ((rb.hop.t += dt / HOP) >= 1) robotLand(rb); continue; }
+    if (rb.left <= 0) continue;
+    if ((rb.cd -= dt) > 0) continue;
+    const tgt = robotTarget(rb);
+    if (!tgt) { rb.cd = 0.5; rb.hops = 99; continue; }
+    rb.hops = (rb.hops || 0) + 1;
+    rb.hop = { fc: rb.c, fr: rb.r, t: 0 };
+    rb.c = Math.max(0, Math.min(COLS - 1, tgt[0])); rb.r = Math.max(0, Math.min(ROWS - 1, tgt[1]));
+    rb.face = Math.sign(rb.c - rb.hop.fc) || rb.face || 1;
+  }
+  S.robots = S.robots.filter(rb => {
+    if (rb.left > 0 || rb.hop) return true;
+    burst(rb.c + 0.5, rb.r + 0.4, '#8fd3ff', 16); burst(rb.c + 0.5, rb.r + 0.4, '#ffd54a', 8);
+    return false;
+  });
+}
+function drawRobot(rb, time) {
+  let x = rb.c + 0.5, y = rb.r + 0.5, hopT = 0;
+  if (rb.hop) {
+    hopT = rb.hop.t; const e = Math.min(1, hopT);
+    x = rb.hop.fc + 0.5 + (rb.c - rb.hop.fc) * e;
+    y = rb.hop.fr + 0.5 + (rb.r - rb.hop.fr) * e - Math.sin(Math.PI * e) * 0.6;
+  }
+  const crouch = rb.hop ? 0 : Math.max(0, 0.18 - rb.cd) * 0.4; // squat just before jumping
+  const standing = !rb.hop && blockAt(rb.c, rb.r);
+  const sc = (0.4 + 0.6 * (rb.born ?? 1)) * (standing ? 0.78 : 1);
+  ctx.save(); ctx.translate(x, y + (standing ? -0.1 : 0.08)); ctx.scale(sc * (rb.face || 1), sc);
+  // shadow
+  if (!rb.hop) { ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.beginPath(); ctx.ellipse(0, 0.33, 0.24, 0.05, 0, 0, Math.PI * 2); ctx.fill(); }
+  const steel = ctx.createLinearGradient(-0.2, 0, 0.2, 0);
+  steel.addColorStop(0, '#9aa7bb'); steel.addColorStop(0.5, '#e8eef7'); steel.addColorStop(1, '#7b879b');
+  const leg = rb.hop ? 0.1 : 0.16 - crouch;
+  // legs
+  ctx.fillStyle = '#5d6879';
+  ctx.fillRect(-0.12, 0.12, 0.07, leg); ctx.fillRect(0.05, 0.12, 0.07, leg);
+  ctx.fillStyle = '#3c4555';
+  ctx.fillRect(-0.15, 0.12 + leg, 0.11, 0.04); ctx.fillRect(0.04, 0.12 + leg, 0.11, 0.04);
+  ctx.translate(0, crouch);
+  // arms: up while jumping, swinging otherwise
+  const swing = rb.hop ? -1.2 : Math.sin(time / 200) * 0.3;
+  ctx.strokeStyle = '#5d6879'; ctx.lineWidth = 0.05; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(-0.17, -0.02); ctx.lineTo(-0.17 - 0.12 * Math.cos(swing + 1.2), -0.02 + 0.14 * Math.sin(swing + 1.2)); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(0.17, -0.02); ctx.lineTo(0.17 + 0.12 * Math.cos(-swing + 1.2), -0.02 + 0.14 * Math.sin(-swing + 1.2)); ctx.stroke();
+  ctx.lineCap = 'butt';
+  // body
+  ctx.fillStyle = steel; roundRect(-0.17, -0.08, 0.34, 0.22, 0.05); ctx.fill();
+  ctx.fillStyle = rb.left > 2 ? '#7ef0a8' : '#ff7a8a';
+  ctx.fillRect(-0.09, -0.02, 0.18 * rb.left / 8, 0.04); // battery bar
+  // head
+  ctx.fillStyle = steel; roundRect(-0.15, -0.32, 0.3, 0.22, 0.06); ctx.fill();
+  const blink = (time + rb.id * 700) % 2600 < 120;
+  ctx.fillStyle = '#5fd4ff';
+  if (blink) { ctx.fillRect(-0.09, -0.22, 0.06, 0.012); ctx.fillRect(0.03, -0.22, 0.06, 0.012); }
+  else { ctx.beginPath(); ctx.arc(-0.06, -0.22, 0.035, 0, Math.PI * 2); ctx.arc(0.06, -0.22, 0.035, 0, Math.PI * 2); ctx.fill(); }
+  ctx.fillStyle = '#3c4555'; ctx.fillRect(-0.06, -0.15, 0.12, 0.02);
+  // antenna
+  ctx.strokeStyle = '#7b879b'; ctx.lineWidth = 0.02;
+  ctx.beginPath(); ctx.moveTo(0, -0.32); ctx.lineTo(0, -0.4); ctx.stroke();
+  ctx.fillStyle = Math.floor(time / 300) % 2 ? '#ff4a6a' : '#ffd54a';
+  ctx.beginPath(); ctx.arc(0, -0.42, 0.03, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+  // stomps left
+  text(String(rb.left), x + 0.32, y - (standing ? 0.36 : 0.28), 0.2, NUM, '#8fd3ff');
+}
+function roundRect(x, y, w, h, r) {
+  ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
 }
 
 // ---------- UFO hazard ----------
@@ -405,6 +541,7 @@ function fire(dx, dy) {
   aimDir = [dx / l, dy / l];
   queue = S.balls; launchTimer = 0; balls = []; firstLand = null;
   runTime = 0; realTime = 0; acc = 0; collected = 0; freezeNext = false; clearedThisTurn = false;
+  for (const rb of S.robots || []) rb.hops = 0;
   doubleShot = armed && S.barrels > 0;
   if (doubleShot) S.barrels--;
   armed = false;
@@ -432,6 +569,11 @@ function endTurn() {
     });
     spawnRow();
   }
+  S.robots = (S.robots || []).filter(rb => {
+    if (rb.hop) robotLand(rb);
+    if (!freezeNext) rb.r++;
+    return rb.r < ROWS && rb.left > 0;
+  });
   if (S.ufo && !S.ufo.leaving && --S.ufo.turns <= 0) S.ufo.leaving = true;
   maybeSpawnUfo();
   rebuildMap();
@@ -453,6 +595,7 @@ function undo() {
 function tick(dt) {
   runTime += dt;
   updateUfo(dt);
+  updateRobots(dt);
   if (queue > 0) {
     launchTimer -= dt;
     if (launchTimer <= 0) {
@@ -474,7 +617,8 @@ function tick(dt) {
     for (let s = 0; s < steps && !o.dead && !o.done; s++) stepBall(o, h);
   }
   balls = balls.filter(o => !o.dead && !o.done);
-  if (queue === 0 && balls.length === 0) endTurn();
+  // robots get at least 3 hops each turn, even if the balls are already back
+  if (queue === 0 && balls.length === 0 && !(S.robots || []).some(rb => rb.hop || (rb.left > 0 && (rb.hops || 0) < 3))) endTurn();
 }
 
 function stepBall(o, h) {
@@ -600,20 +744,38 @@ function draw(time) {
   for (const b of S.blocks) {
     const p = b.poly || blockPoly(b);
     ctx.beginPath(); ctx.moveTo(p[0][0], p[0][1]); for (let i = 1; i < p.length; i++) ctx.lineTo(p[i][0], p[i][1]); ctx.closePath();
-    ctx.fillStyle = b.bomb ? '#3a2410' : colorFor(b); ctx.fill();
-    ctx.lineWidth = 0.05; ctx.strokeStyle = b.bomb ? '#ffb347' : 'rgba(255,255,255,0.35)'; ctx.stroke();
+    const sq = b.squash > 0 ? Math.sin(b.squash / 0.25 * Math.PI) * 0.12 : 0;
+    if (sq) { ctx.save(); ctx.translate(0, (b.r + 1) * sq); ctx.scale(1, 1 - sq); }
+    ctx.fillStyle = b.bomb ? '#3a2410' : b.robot ? '#26344a' : colorFor(b); ctx.fill();
+    ctx.lineWidth = 0.05; ctx.strokeStyle = b.bomb ? '#ffb347' : b.robot ? '#8fd3ff' : 'rgba(255,255,255,0.35)'; ctx.stroke();
+    if (sq) ctx.restore();
     let [tx, ty] = b.shape === 'tri' ? polyCentroid(p) : [b.c + 0.5, b.r + 0.5];
     if (b.bomb) {
       text('💣', b.c + 0.5, b.r + 0.3, 0.26, 'SIZE ' + EMOJI);
       ty = b.r + 0.68;
+    } else if (b.robot) {
+      text('🤖', b.c + 0.5, b.r + 0.3, 0.26, 'SIZE ' + EMOJI);
+      ty = b.r + 0.68;
     }
     const s = String(b.hp);
-    text(s, tx, ty, s.length > 3 ? 0.24 : b.shape === 'tri' ? 0.26 : 0.34, NUM, '#fff');
+    if ((S.robots || []).some(rb => !rb.hop && rb.c === b.c && rb.r === b.r)) {
+      text(s, b.c + 0.5, b.r + 0.8, 0.22, NUM, '#fff');   // robot standing here: number moves to the bottom
+    } else text(s, tx, ty, s.length > 3 ? 0.24 : b.shape === 'tri' ? 0.26 : 0.34, NUM, '#fff');
   }
 
   // items
   for (const it of S.items) drawItem(it, time);
   if (ufoActive()) drawBeam(S.ufo, time);
+  // portal links
+  const outs = S.items.filter(i => i.kind === 'portalOut');
+  if (outs.length) {
+    ctx.setLineDash([0.06, 0.14]); ctx.lineDashOffset = -time / 400; ctx.lineWidth = 0.025; ctx.strokeStyle = 'rgba(255,190,120,0.25)';
+    for (const a of S.items) if (a.kind === 'portalIn') for (const o of outs) {
+      ctx.beginPath(); ctx.moveTo(a.c + 0.5, a.r + 0.5); ctx.lineTo(o.c + 0.5, o.r + 0.5); ctx.stroke();
+    }
+    ctx.setLineDash([]); ctx.lineDashOffset = 0;
+  }
+  for (const rb of S.robots || []) drawRobot(rb, time);
 
   // flashes and beams
   for (const f of flashes) { ctx.fillStyle = `rgba(${f.color},${f.t * 1.5})`; ctx.fillRect(f.c, f.r, f.w, f.h); }
@@ -747,6 +909,26 @@ function drawItem(it, time) {
   if (it.kind === 'plus') {
     ctx.beginPath(); ctx.arc(x, y, 0.24 * pulse, 0, Math.PI * 2); ctx.lineWidth = 0.06; ctx.strokeStyle = '#e9e4f5'; ctx.stroke();
     ctx.beginPath(); ctx.arc(x, y, 0.11, 0, Math.PI * 2); ctx.fillStyle = '#fff'; ctx.fill();
+  } else if (it.kind === 'portalIn' || it.kind === 'portalOut') {
+    const into = it.kind === 'portalIn', col = into ? '255,154,61' : '95,212,255';
+    const g = ctx.createRadialGradient(x, y, 0.02, x, y, 0.38);
+    g.addColorStop(0, `rgba(${col},0.9)`); g.addColorStop(0.5, `rgba(${col},0.25)`); g.addColorStop(1, `rgba(${col},0)`);
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, 0.38, 0, Math.PI * 2); ctx.fill();
+    ctx.lineWidth = 0.04; ctx.strokeStyle = `rgb(${col})`;
+    ctx.beginPath(); ctx.ellipse(x, y, 0.3 * pulse, 0.3 * pulse, 0, 0, Math.PI * 2); ctx.stroke();
+    // spiral arms turning inward for an entry, outward for an exit
+    ctx.lineWidth = 0.028; ctx.strokeStyle = 'rgba(255,255,255,0.75)';
+    const spin = (into ? 1 : -1) * time / 260;
+    for (let k = 0; k < 3; k++) {
+      ctx.beginPath();
+      for (let j = 0; j <= 12; j++) {
+        const f = j / 12, a = spin + k * 2.09 + f * 2.4, rr = 0.05 + f * 0.24;
+        const px = x + Math.cos(a) * rr, py = y + Math.sin(a) * rr;
+        j ? ctx.lineTo(px, py) : ctx.moveTo(px, py);
+      }
+      ctx.stroke();
+    }
+    text(into ? '⇣' : '⇡', x, y + 0.01, 0.16, '800 SIZE -apple-system, system-ui, sans-serif', `rgb(${col})`);
   } else if (it.kind === 'hole') {
     const g = ctx.createRadialGradient(x, y, 0.02, x, y, 0.38);
     g.addColorStop(0, '#000'); g.addColorStop(0.55, '#000'); g.addColorStop(0.8, '#6b3cff'); g.addColorStop(1, 'rgba(107,60,255,0)');
@@ -860,7 +1042,7 @@ function frame(t) {
     if (n >= 120) acc = 0;
   }
   if (!paused) {
-    for (const b of S.blocks) if (b.flash > 0) b.flash -= dt;
+    for (const b of S.blocks) { if (b.flash > 0) b.flash -= dt; if (b.squash > 0) b.squash -= dt; }
     beams = beams.filter(b => (b.t -= dt) > 0);
     flashes = flashes.filter(f => (f.t -= dt) > 0);
     parts = parts.filter(p => {
