@@ -38,9 +38,11 @@ let balls = [], queue = 0, launchTimer = 0, aimDir = null, firstLand = null;
 let runTime = 0, realTime = 0, speedMult = 1, fast = false, acc = 0, collected = 0, freezeNext = false;
 let beams = [], parts = [], flashes = [];
 let paused = false;
+let armed = false, doubleShot = false, clearedThisTurn = false, banner = null;
 
 function newGame() {
-  S = { level: 1, balls: 1, launchX: W / 2, nextId: 1, blocks: [], items: [] };
+  S = { level: 1, balls: 1, launchX: W / 2, nextId: 1, blocks: [], items: [], barrels: 0 };
+  armed = false;
   spawnRow();
   undoSnap = null;
   mode = 'aim';
@@ -92,7 +94,7 @@ function load() {
   try {
     const d = JSON.parse(localStorage.getItem(SAVE_KEY));
     if (d && d.S && Array.isArray(d.S.blocks)) {
-      S = d.S; undoSnap = d.undo || null; mode = d.over ? 'over' : 'aim';
+      S = d.S; S.barrels = S.barrels || 0; undoSnap = d.undo || null; mode = d.over ? 'over' : 'aim';
       return true;
     }
   } catch (e) {}
@@ -176,6 +178,7 @@ function destroy(b) {
   if (i < 0) return;
   S.blocks.splice(i, 1);
   cellMap.delete(b.r * COLS + b.c);
+  if (S.blocks.length === 0 && mode === 'run' && !clearedThisTurn) boardCleared();
   burst(b.c + 0.5, b.r + 0.5, b.bomb ? '#ffb347' : colorFor(b), b.bomb ? 26 : 12);
   if (b.bomb) {
     flashes.push({ c: b.c - 1, r: b.r - 1, w: 3, h: 3, color: '255,160,60', t: 0.3 });
@@ -232,6 +235,20 @@ function triggerItem(it, ball) {
 }
 function removeItem(it) { const i = S.items.indexOf(it); if (i >= 0) S.items.splice(i, 1); }
 
+// ---------- board clear ----------
+function boardCleared() {
+  clearedThisTurn = true;
+  S.barrels++;
+  banner = { t: 0, life: 2.8 };
+  const cols = ['#ffd54a', '#ff7ad9', '#7ef0a8', '#5fd4ff', '#ff8a3d', '#b9a8ff', '#fff'];
+  for (let i = 0; i < 160; i++) {
+    parts.push({ x: Math.random() * W, y: -0.3 - Math.random() * 2, vx: (Math.random() - 0.5) * 2,
+      vy: Math.random() * 2, t: 2.2 + Math.random() * 1.2, color: cols[i % cols.length],
+      rot: Math.random() * 6, vr: (Math.random() - 0.5) * 12, conf: true });
+  }
+  for (let k = 0; k < 5; k++) burst(1 + Math.random() * 5, 2 + Math.random() * 6, cols[k], 18);
+}
+
 // ---------- turn flow ----------
 function fire(dx, dy) {
   undoSnap = JSON.stringify(S, strip);
@@ -239,7 +256,10 @@ function fire(dx, dy) {
   const l = Math.hypot(dx, dy);
   aimDir = [dx / l, dy / l];
   queue = S.balls; launchTimer = 0; balls = []; firstLand = null;
-  runTime = 0; realTime = 0; acc = 0; collected = 0; freezeNext = false;
+  runTime = 0; realTime = 0; acc = 0; collected = 0; freezeNext = false; clearedThisTurn = false;
+  doubleShot = armed && S.barrels > 0;
+  if (doubleShot) S.barrels--;
+  armed = false;
   mode = 'run'; speedMult = 1;
   rebuildMap();
   updateHud();
@@ -275,7 +295,7 @@ function recall() { if (mode === 'run') { queue = 0; balls = []; endTurn(); } }
 
 function undo() {
   if (!undoSnap || mode === 'run') return;
-  S = JSON.parse(undoSnap); undoSnap = null; mode = 'aim';
+  S = JSON.parse(undoSnap); S.barrels = S.barrels || 0; undoSnap = null; mode = 'aim'; armed = false;
   rebuildMap(); save(); hide('over');
 }
 
@@ -286,8 +306,14 @@ function tick(dt) {
     launchTimer -= dt;
     if (launchTimer <= 0) {
       launchTimer += LAUNCH_GAP; queue--;
-      balls.push({ x: S.launchX, y: FLOOR - R, vx: aimDir[0] * SPEED, vy: aimDir[1] * SPEED,
-        power: 1, lives: 0, clone: false, inside: new Set() });
+      const off = doubleShot ? 0.17 : 0;
+      for (const side of doubleShot ? [-1, 1] : [0]) {
+        const x = Math.max(R, Math.min(W - R, S.launchX - aimDir[1] * off * side));
+        const y = FLOOR - R + aimDir[0] * off * side * 0.3;
+        balls.push({ x, y: Math.min(FLOOR - R, y), vx: aimDir[0] * SPEED, vy: aimDir[1] * SPEED,
+          power: 1, lives: 0, clone: false, extra: side === 1, inside: new Set(),
+          color: doubleShot ? '#ffd54a' : undefined });
+      }
     }
   }
   const steps = Math.ceil(SPEED * dt / (R * 0.5));
@@ -319,7 +345,7 @@ function stepBall(o, h) {
   }
   if (o.y >= FLOOR - R && o.vy > 0) {
     if (o.lives > 0) { o.lives--; o.y = FLOOR - R; o.vy = -Math.abs(o.vy); burst(o.x, FLOOR, '#5fd4ff', 5); }
-    else { o.done = true; if (!o.clone && firstLand == null) firstLand = o.x; return; }
+    else { o.done = true; if (!o.clone && !o.extra && firstLand == null) firstLand = o.x; return; }
   }
   // specials
   for (const it of S.items) {
@@ -440,7 +466,13 @@ function draw(time) {
   }
 
   // particles
-  for (const p of parts) { ctx.globalAlpha = Math.min(1, p.t * 2); ctx.fillStyle = p.color; ctx.fillRect(p.x - 0.04, p.y - 0.04, 0.08, 0.08); }
+  for (const p of parts) {
+    ctx.globalAlpha = Math.min(1, p.t * 2); ctx.fillStyle = p.color;
+    if (p.conf) {
+      ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.rot); ctx.scale(1, Math.cos(p.rot * 1.7));
+      ctx.fillRect(-0.08, -0.04, 0.16, 0.08); ctx.restore();
+    } else ctx.fillRect(p.x - 0.04, p.y - 0.04, 0.08, 0.08);
+  }
   ctx.globalAlpha = 1;
 
   // balls
@@ -477,6 +509,21 @@ function draw(time) {
     pts.forEach((p, i) => { if (i === 0) return; ctx.globalAlpha = Math.min(1, 1.6 * (1 - i / pts.length)); ctx.beginPath(); ctx.arc(p[0], p[1], 0.05, 0, Math.PI * 2); ctx.fill(); });
     ctx.globalAlpha = 1;
   }
+  if (banner) drawBanner();
+}
+
+function drawBanner() {
+  const t = banner.t, life = banner.life;
+  const pop = t < 0.35 ? 0.6 + 0.4 * Math.sin((t / 0.35) * Math.PI / 2) * 1.15 : 1 + 0.03 * Math.sin(t * 6);
+  const alpha = Math.min(1, t / 0.15, (life - t) / 0.5);
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.fillStyle = 'rgba(14,11,26,0.55)'; ctx.fillRect(0, FLOOR * 0.36, W, 2.2);
+  ctx.translate(W / 2, FLOOR * 0.36 + 1.1); ctx.scale(pop, pop); ctx.translate(-W / 2, -(FLOOR * 0.36 + 1.1));
+  const hue = (t * 240) % 360;
+  text('BOARD CLEARED!', W / 2, FLOOR * 0.36 + 0.8, 0.62, NUM, `hsl(${hue},95%,70%)`);
+  text('+1 Double barrel ⇈', W / 2, FLOOR * 0.36 + 1.55, 0.34, '700 SIZE -apple-system, system-ui, sans-serif', '#ffd54a');
+  ctx.restore();
 }
 
 // Draw text centred on (x, y) in cell units. Works in device pixels and centres on the
@@ -564,7 +611,13 @@ function updateHud() {
   $('fastBtn').style.background = fast ? '#ffd54a' : '';
   $('fastBtn').style.color = fast ? '#1a1300' : '';
   $('fastBtn').textContent = speedMult > 1.05 && mode === 'run' ? speedMult.toFixed(1).replace('.0', '') + '×' : '»';
-  $('hint').textContent = mode === 'run' ? '' : mode === 'over' ? 'Game over' : 'Drag to aim, let go to fire';
+  const n = S.barrels || 0, dbl = $('dblBtn');
+  dbl.style.display = mode === 'aim' && n > 0 ? '' : 'none';
+  dbl.textContent = '⇈' + n;
+  dbl.style.background = armed ? '#ffd54a' : '';
+  dbl.style.color = armed ? '#1a1300' : '';
+  $('hint').textContent = mode === 'run' ? (doubleShot ? 'Double barrel!' : '') : mode === 'over' ? 'Game over'
+    : armed ? 'Double barrel ready: aim and fire' : 'Drag to aim, let go to fire';
 }
 function showOver() {
   $('overInfo').textContent = `You reached level ${S.level}. Best: ${best}.`;
@@ -588,7 +641,8 @@ $('overUndoBtn').onclick = undo;
 $('undoBtn').onclick = undo;
 $('fastBtn').onclick = () => { fast = !fast; updateHud(); };
 $('recallBtn').onclick = recall;
-function resetRun() { balls = []; queue = 0; beams = []; parts = []; flashes = []; aim = null; }
+$('dblBtn').onclick = () => { if (mode === 'aim' && S.barrels > 0) { armed = !armed; updateHud(); } };
+function resetRun() { balls = []; queue = 0; beams = []; parts = []; flashes = []; aim = null; banner = null; armed = false; }
 
 document.addEventListener('visibilitychange', () => { if (document.hidden && mode === 'run') { /* simulation simply pauses */ } });
 window.addEventListener('resize', resize);
@@ -613,7 +667,12 @@ function frame(t) {
     for (const b of S.blocks) if (b.flash > 0) b.flash -= dt;
     beams = beams.filter(b => (b.t -= dt) > 0);
     flashes = flashes.filter(f => (f.t -= dt) > 0);
-    parts = parts.filter(p => { p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 6 * dt; return (p.t -= dt) > 0; });
+    parts = parts.filter(p => {
+      p.x += p.vx * dt; p.y += p.vy * dt;
+      if (p.conf) { p.vy = Math.min(p.vy + 3 * dt, 3); p.rot += p.vr * dt; p.vx *= 0.99; } else p.vy += 6 * dt;
+      return (p.t -= dt) > 0;
+    });
+    if (banner && (banner.t += dt) > banner.life) banner = null;
   }
   draw(t);
   requestAnimationFrame(frame);

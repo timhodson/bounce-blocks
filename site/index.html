@@ -58,6 +58,7 @@
   <div id="wrap"><canvas id="c"></canvas></div>
   <div id="bar">
     <button class="icon" id="undoBtn" aria-label="Undo last shot">↶</button>
+    <button class="icon" id="dblBtn" aria-label="Double barrel" style="width:auto;padding:0 12px;font-size:18px;display:none">⇈0</button>
     <div class="grow" id="hint">Drag to aim, let go to fire</div>
     <button class="icon" id="fastBtn" aria-label="Speed up">»</button>
     <button class="icon" id="recallBtn" aria-label="Recall balls">⤓</button>
@@ -109,6 +110,8 @@
       <h3>Avoid</h3>
       <div><span class="ic" style="background:#000;border:2px solid #9b6bff">●</span><span><b>Black hole</b>: swallows any ball that touches it, for the rest of the turn. Stays until it scrolls off.</span></div>
       <div><span class="ic" style="background:#5a1020">×2</span><span><b>Doubler</b>: doubles the blocks around it.</span></div>
+      <h3>Board clear bonus</h3>
+      <p>Clear every block on the screen to earn a <b>Double barrel ⇈</b>. They save up. Tap the ⇈ button before a shot to fire two streams side by side, doubling your balls for that shot.</p>
       <p>Specials are used up at the end of a turn once touched. <b>»</b> speeds things up, <b>⤓</b> calls the balls back, <b>↶</b> undoes your last shot.</p>
     </div>
     <div class="btns"><button class="primary" id="helpClose">Got it</button></div>
