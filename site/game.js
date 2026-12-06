@@ -45,6 +45,7 @@ function newGame() {
   S = { level: 1, balls: 1, launchX: W / 2, nextId: 1, blocks: [], items: [], barrels: 0 };
   armed = false;
   spawnRow();
+  rebuildMap();
   undoSnap = null;
   mode = 'aim';
   save();
