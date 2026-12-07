@@ -490,7 +490,17 @@ function ufoDestroyed() {
       color: i % 2 ? '#aab3c5' : '#6b7385', rot: Math.random() * 6, vr: (Math.random() - 0.5) * 14, conf: true });
   }
   flashes.push({ c: u.x - 1.5, r: u.y - 1.5, w: 3, h: 3, color: '200,255,170', t: 0.4 });
-  banner = { t: 0, life: 2.6, title: 'UFO DOWN!', sub: '+1 Double barrel ⇈' };
+  // everything it stole (including balls still being reeled in) bursts back out into play
+  const stolen = (u.eaten || 0) + abducted.length;
+  abducted = [];
+  const n = Math.min(stolen, 200);
+  for (let i = 0; i < n; i++) {
+    const a = (i / Math.max(1, n)) * Math.PI * 2 + Math.random() * 0.3;
+    const o = { x: u.x, y: u.y, vx: Math.cos(a) * SPEED, vy: Math.sin(a) * SPEED, power: 1, lives: 0,
+      clone: true, extra: true, inside: new Set(), color: '#9dff7a' };
+    fixAngle(o); balls.push(o);
+  }
+  banner = { t: 0, life: 2.8, title: 'UFO DOWN!', sub: stolen ? `${stolen} stolen balls back · +1 Double barrel ⇈` : '+1 Double barrel ⇈' };
 }
 
 function drawBeam(u, time) {
