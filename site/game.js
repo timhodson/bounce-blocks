@@ -16,9 +16,9 @@ const BEST_KEY = 'bounceblocks.best.v1';
 
 const ITEMS = {
   plus:    { good: true, tint: '#7ef0a8' },
-  zapH:    { good: true, tint: '#ffd54a', icon: '⚡', bg: '#4a3d0a' },
-  zapV:    { good: true, tint: '#ffd54a', icon: '⚡', bg: '#4a3d0a' },
-  zapX:    { good: true, tint: '#ffd54a', icon: '⚡', bg: '#5c4a00' },
+  zapH:    { good: true, tint: '#7fdcff' },
+  zapV:    { good: true, tint: '#7fdcff' },
+  zapX:    { good: true, tint: '#7fdcff' },
   scatter: { good: true, tint: '#ff7ad9', icon: '🎲', bg: '#4a1b3d' },
   fire:    { good: true, tint: '#ff8a3d', icon: '🔥', bg: '#4d2410' },
   life:    { good: true, tint: '#5fd4ff', icon: '🛟', bg: '#103a4a' },
@@ -231,9 +231,9 @@ function triggerItem(it, ball) {
     case 'zapH': case 'zapV': case 'zapX': {
       it.used = true;
       const hits = [];
-      if (it.kind !== 'zapV') { beams.push({ h: true, r: it.r, t: 0.18 }); for (const b of S.blocks) if (b.r === it.r) hits.push(b); }
-      if (it.kind !== 'zapH') { beams.push({ h: false, c: it.c, t: 0.18 }); for (const b of S.blocks) if (b.c === it.c && !hits.includes(b)) hits.push(b); }
-      for (const b of hits) damage(b, ball.power);
+      if (it.kind !== 'zapV') { beams.push({ h: true, r: it.r, t: 0.3, life: 0.3 }); for (const b of S.blocks) if (b.r === it.r) hits.push(b); }
+      if (it.kind !== 'zapH') { beams.push({ h: false, c: it.c, t: 0.3, life: 0.3 }); for (const b of S.blocks) if (b.c === it.c && !hits.includes(b)) hits.push(b); }
+      for (const b of hits) { burst(b.c + 0.5, b.r + 0.5, '#9be7ff', 4); damage(b, ball.power); }
       break;
     }
     case 'scatter': {
@@ -583,6 +583,8 @@ function endTurn() {
   S.items = S.items.filter(it => !it.used);
   S.balls += collected;
   if (firstLand != null) S.launchX = Math.max(R, Math.min(W - R, firstLand));
+  // a freeze is wasted on an empty board: always bring in a new row then
+  if (S.blocks.length === 0) freezeNext = false;
   if (freezeNext) {
     // free turn: nothing moves, nothing new arrives
   } else {
@@ -760,12 +762,13 @@ function draw(time) {
   }
 
   // lightning guides
-  ctx.lineWidth = 0.03; ctx.setLineDash([0.12, 0.12]); ctx.strokeStyle = 'rgba(255,213,74,0.28)';
   for (const it of S.items) {
-    if (it.kind === 'zapH' || it.kind === 'zapX') { ctx.beginPath(); ctx.moveTo(0, it.r + 0.5); ctx.lineTo(W, it.r + 0.5); ctx.stroke(); }
-    if (it.kind === 'zapV' || it.kind === 'zapX') { ctx.beginPath(); ctx.moveTo(it.c + 0.5, 0); ctx.lineTo(it.c + 0.5, FLOOR); ctx.stroke(); }
+    if (!it.kind.startsWith('zap')) continue;
+    const rnd2 = seeded(Math.floor(time / 110) * 31 + it.id);
+    const a = 0.16 + 0.1 * rnd2();
+    if (it.kind !== 'zapV') bolt(0, it.r + 0.5, W, it.r + 0.5, 18, 0.07, a, 0.025, rnd2);
+    if (it.kind !== 'zapH') bolt(it.c + 0.5, 0, it.c + 0.5, FLOOR, 22, 0.07, a, 0.025, rnd2);
   }
-  ctx.setLineDash([]);
 
   // blocks
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
@@ -808,8 +811,14 @@ function draw(time) {
   // flashes and beams
   for (const f of flashes) { ctx.fillStyle = `rgba(${f.color},${f.t * 1.5})`; ctx.fillRect(f.c, f.r, f.w, f.h); }
   for (const bm of beams) {
-    ctx.fillStyle = `rgba(255,240,150,${bm.t * 4})`;
-    if (bm.h) ctx.fillRect(0, bm.r + 0.4, W, 0.2); else ctx.fillRect(bm.c + 0.4, 0, 0.2, FLOOR);
+    const f = bm.t / (bm.life || 0.3);
+    // a fresh jagged shape every frame makes it crackle
+    for (let k = 0; k < 2; k++) {
+      if (bm.h) bolt(0, bm.r + 0.5, W, bm.r + 0.5, 16, 0.16, f, 0.06, Math.random, true);
+      else bolt(bm.c + 0.5, 0, bm.c + 0.5, FLOOR, 22, 0.16, f, 0.06, Math.random, true);
+    }
+    ctx.fillStyle = `rgba(120,210,255,${0.18 * f})`;
+    if (bm.h) ctx.fillRect(0, bm.r + 0.1, W, 0.8); else ctx.fillRect(bm.c + 0.1, 0, 0.8, FLOOR);
   }
 
   // particles
@@ -936,6 +945,55 @@ function text(str, x, y, size, font, color) {
 }
 const NUM = '800 SIZE -apple-system, system-ui, sans-serif';
 const EMOJI = '"Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif';
+// small seeded random, so idle sparks change a few times a second instead of every frame
+function seeded(n) {
+  let t = (n * 2654435761) >>> 0;
+  return () => { t = (t + 0x6D2B79F5) >>> 0; let r = Math.imul(t ^ (t >>> 15), 1 | t); r ^= r + Math.imul(r ^ (r >>> 7), 61 | r); return ((r ^ (r >>> 14)) >>> 0) / 4294967296; };
+}
+// jagged electric line from (x0,y0) to (x1,y1) with a blue glow and white core; forks if asked
+function bolt(x0, y0, x1, y1, segs, amp, alpha, width, rand, forks) {
+  const dx = x1 - x0, dy = y1 - y0, len = Math.hypot(dx, dy), nx = -dy / len, ny = dx / len;
+  const pts = [[x0, y0]];
+  for (let i = 1; i < segs; i++) {
+    const f = i / segs, o = (rand() - 0.5) * 2 * amp;
+    pts.push([x0 + dx * f + nx * o, y0 + dy * f + ny * o]);
+  }
+  pts.push([x1, y1]);
+  const path = () => { ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]); for (const q of pts) ctx.lineTo(q[0], q[1]); };
+  ctx.save();
+  ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+  ctx.shadowColor = '#3fb8ff'; ctx.shadowBlur = width * 6 * scale * dpr;
+  ctx.globalAlpha = alpha; ctx.strokeStyle = '#3fb8ff'; ctx.lineWidth = width * 2.2; path(); ctx.stroke();
+  ctx.shadowBlur = 0; ctx.strokeStyle = '#e8f9ff'; ctx.lineWidth = width * 0.8; path(); ctx.stroke();
+  if (forks) {
+    for (let k = 0; k < 3; k++) {
+      const p0 = pts[1 + Math.floor(rand() * (pts.length - 2))], l = 0.3 + rand() * 0.5, a = Math.atan2(dy, dx) + (rand() < 0.5 ? 1 : -1) * (0.6 + rand() * 0.6);
+      ctx.strokeStyle = '#8fdcff'; ctx.lineWidth = width * 0.7; ctx.beginPath(); ctx.moveTo(p0[0], p0[1]);
+      let qx = p0[0], qy = p0[1];
+      for (let j = 0; j < 3; j++) { qx += Math.cos(a) * l / 3 + (rand() - 0.5) * 0.1; qy += Math.sin(a) * l / 3 + (rand() - 0.5) * 0.1; ctx.lineTo(qx, qy); }
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+function drawZap(it, x, y, time, pulse) {
+  const rand = seeded(Math.floor(time / 70) * 17 + it.id);
+  const g = ctx.createRadialGradient(x, y, 0.03, x, y, 0.34);
+  g.addColorStop(0, '#16426e'); g.addColorStop(0.75, '#0b1f3d'); g.addColorStop(1, 'rgba(63,184,255,0.0)');
+  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, 0.34, 0, Math.PI * 2); ctx.fill();
+  ctx.save(); ctx.shadowColor = '#3fb8ff'; ctx.shadowBlur = 0.15 * scale * dpr;
+  ctx.lineWidth = 0.035; ctx.strokeStyle = `rgba(110,210,255,${0.65 + 0.35 * rand()})`;
+  ctx.beginPath(); ctx.arc(x, y, 0.29 * pulse, 0, Math.PI * 2); ctx.stroke(); ctx.restore();
+  // crackling arcs round the rim
+  for (let k = 0; k < 2; k++) {
+    const a = rand() * Math.PI * 2, b = a + 0.5 + rand() * 0.6;
+    bolt(x + Math.cos(a) * 0.3, y + Math.sin(a) * 0.3, x + Math.cos(b) * 0.3, y + Math.sin(b) * 0.3, 4, 0.05, 0.8, 0.018, rand);
+  }
+  // the bolt itself shows which way it strikes
+  if (it.kind !== 'zapV') bolt(x - 0.22, y, x + 0.22, y, 5, 0.07, 1, 0.03, rand);
+  if (it.kind !== 'zapH') bolt(x, y - 0.22, x, y + 0.22, 5, 0.07, 1, 0.03, rand);
+}
+
 function drawItem(it, time) {
   const x = it.c + 0.5, y = it.r + 0.5, def = ITEMS[it.kind];
   const pulse = 1 + 0.06 * Math.sin(time / 220 + it.id);
@@ -962,6 +1020,8 @@ function drawItem(it, time) {
       }
       ctx.stroke();
     }
+  } else if (it.kind.startsWith('zap')) {
+    drawZap(it, x, y, time, pulse);
   } else if (it.kind === 'hole') {
     const g = ctx.createRadialGradient(x, y, 0.02, x, y, 0.38);
     g.addColorStop(0, '#000'); g.addColorStop(0.55, '#000'); g.addColorStop(0.8, '#6b3cff'); g.addColorStop(1, 'rgba(107,60,255,0)');
@@ -976,8 +1036,6 @@ function drawItem(it, time) {
     ctx.lineWidth = 0.035; ctx.strokeStyle = def.good ? 'rgba(255,255,255,0.5)' : '#ff4a6a'; ctx.stroke();
     if (def.icon) text(def.icon, x, y, 0.3, 'SIZE ' + EMOJI);
     else text(def.text, x, y, 0.26, NUM, def.fg);
-    if (it.kind === 'zapH' || it.kind === 'zapX') { ctx.fillStyle = '#ffd54a'; ctx.fillRect(x - 0.27, y + 0.2, 0.54, 0.04); }
-    if (it.kind === 'zapV' || it.kind === 'zapX') { ctx.fillStyle = '#ffd54a'; ctx.fillRect(x + 0.2, y - 0.27, 0.04, 0.54); }
   }
   ctx.globalAlpha = 1;
 }
