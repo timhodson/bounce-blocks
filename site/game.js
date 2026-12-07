@@ -55,7 +55,7 @@ const STAT_DEFS = [
   ['blocks', 'Blocks destroyed'], ['damage', 'Damage dealt'], ['bestShot', 'Most blocks in one shot'],
   ['clears', 'Board clears'], ['bombs', 'Bombs set off'], ['zaps', 'Lightning strikes'],
   ['portals', 'Portal trips'], ['robots', 'Robots built'], ['ufos', 'UFOs shot down'],
-  ['stolen', 'Balls stolen by UFOs'], ['chains', 'Chain reactions'], ['flamingos', 'Flamingos chased off'], ['eggs', 'Eggs cracked'], ['eaten', 'Balls eaten by flamingos'], ['rockets', 'Rocket balls fired'], ['missiles', 'Missiles fired'], ['time', 'Time played'],
+  ['stolen', 'Balls stolen by UFOs'], ['chains', 'Chain reactions'], ['flamingos', 'Flamingos chased off'], ['eggs', 'Eggs cracked'], ['eaten', 'Balls eaten by flamingos'], ['rockets', 'Rocket balls fired'], ['missiles', 'Missiles fired'], ['cats', 'Cats freed'], ['pats', 'Balls patted by cats'], ['caught', 'Balls caught by cats'], ['time', 'Time played'],
 ];
 let shotBlocks = 0;
 function st(key, n = 1) { if (S && S.stats) S.stats[key] = (S.stats[key] || 0) + n; }
@@ -140,6 +140,7 @@ function spawnRow() {
     if (L > 2 && chance(0.15)) { b.shape = 'tri'; b.o = rnd(4); }
     else if (L > 3 && chance(0.07)) { b.bomb = L; b.bv = 2; }
     else if (L >= 15 && chance(0.04)) { b.robot = hp; }
+    else if (L >= 10 && !S.cat && !S.blocks.some(x => x.cat) && chance(0.012)) { b.cat = true; }
     S.blocks.push(b);
   }
   // chain set: 3 blocks (4 from level 40) to destroy in a marked order for a chain reaction
@@ -147,7 +148,7 @@ function spawnRow() {
   const size = L >= 40 ? 4 : 3;
   if (L >= 12 && !S.chain && fresh.length >= size && chance(0.12)) {
     const pick = fresh.sort(() => Math.random() - 0.5).slice(0, size), id = S.nextId++;
-    pick.forEach((b, k) => { delete b.bomb; delete b.bv; delete b.robot; b.shape = 'sq'; delete b.o; b.chain = { id, n: k + 1 }; });
+    pick.forEach((b, k) => { delete b.bomb; delete b.bv; delete b.robot; delete b.cat; b.shape = 'sq'; delete b.o; b.chain = { id, n: k + 1 }; });
     S.chain = { id, next: 1, size };
   }
   // always one +1 ball
@@ -316,6 +317,10 @@ const Sound = (() => {
     pickup: () => { notes([784, 988, 1175, 1568], 0.06, { type: 'square', vol: 0.07, dur: 0.1 }); },
     rocket: () => ready('rocket', 50) && noise(0.35, { f: 600, f2: 2500, q: 1.2, vol: 0.12 }),
     missile: () => ready('missile', 40, true) && (noise(0.08, { f: 2000, type: 'highpass', vol: 0.3, attack: 0.001 }), noise(0.5, { f: 3000, f2: 150, type: 'lowpass', vol: 0.45 }), tone(110, 0.25, { f2: 45, vol: 0.2 })),
+    meow: () => (tone(620, 0.12, { f2: 900, type: 'sawtooth', vol: 0.05 }), tone(900, 0.3, { f2: 520, type: 'sawtooth', vol: 0.06, when: 0.1, vib: 25 }), tone(450, 0.3, { f2: 300, type: 'sine', vol: 0.06, when: 0.1 })),
+    pounce: () => ready('pounce', 80) && (noise(0.2, { f: 800, f2: 2400, q: 1, vol: 0.12 }), tone(300, 0.12, { f2: 160, vol: 0.12, when: 0.18 })),
+    pat: () => ready('pat', 50) && (tone(520, 0.05, { f2: 760, type: 'triangle', vol: 0.12 }), noise(0.03, { f: 2500, vol: 0.06 })),
+    catland: () => noise(0.1, { f: 400, type: 'lowpass', vol: 0.2 }),
     stomp: () => ready('stomp', 60) && (noise(0.12, { f: 320, type: 'lowpass', vol: 0.25 }), tone(95, 0.12, { f2: 45, vol: 0.22 })),
     over: () => ready(null, 0, true) && notes([523, 392, 330, 262], 0.22, { type: 'triangle', vol: 0.13, dur: 0.3 }),
     undo: () => ready(null, 0, true) && tone(800, 0.09, { f2: 480, vol: 0.08 }),
@@ -464,6 +469,7 @@ function destroy(b) {
   cellMap.delete(b.r * COLS + b.c);
   st('blocks'); shotBlocks++; if (b.bomb) st('bombs');
   if (b.robot) spawnRobot(b);
+  if (b.cat) spawnCat(b);
   if (b.chain && S.chain && b.chain.id === S.chain.id) chainStep(b);
   if (S.blocks.length === 0 && mode === 'run' && !clearedThisTurn) boardCleared();
   burst(b.c + 0.5, b.r + 0.5, b.bomb ? '#ffb347' : colorFor(b), b.bomb ? 26 : 12);
@@ -902,7 +908,7 @@ function drawUfo(u, time) {
 // ---------- power-ups: rocket balls and guided missiles ----------
 // Now and then a destroyed block reveals a power-up. A ball that touches it collects it, and it
 // lasts for your next 3 shots: 1 ball in 20 is a rocket (big damage), 1 in 30 a guided missile
-// that homes in on a block and explodes, wherever you aimed.
+// that homes in on a block and destroys it, wherever you aimed.
 const ROCKET_EVERY = 20, MISSILE_EVERY = 30, PU_SHOTS = 3;
 let rocketShot = false, missileShot = false, launchIdx = 0;
 function maybeReveal(b) {
@@ -943,11 +949,151 @@ function missileBlast(o, b) {
   Sound.play('missile');
   shake = Math.max(shake, 0.18);
   const L = S.level;
-  flashes.push({ c: b.c - 1, r: b.r - 1, w: 3, h: 3, color: '255,90,90', t: 0.3 });
+  // takes out the block it hits; the blocks either side take a light knock
+  flashes.push({ c: b.c - 1, r: b.r + 0.1, w: 3, h: 0.8, color: '255,90,90', t: 0.25 });
   burst(b.c + 0.5, b.r + 0.5, '#ff5a5a', 22); burst(b.c + 0.5, b.r + 0.5, '#fff', 10);
-  const hits = [];
-  for (let r = b.r - 1; r <= b.r + 1; r++) for (let c = b.c - 1; c <= b.c + 1; c++) { const n = blockAt(c, r); if (n) hits.push(n); }
-  for (const n of hits) damage(n, n === b ? L * 3 : L);
+  const side = [blockAt(b.c - 1, b.r), blockAt(b.c + 1, b.r)].filter(Boolean);
+  damage(b, b.hp);
+  for (const n of side) damage(n, Math.max(1, Math.ceil(L / 4)));
+}
+
+// ---------- the cat ----------
+// A rare cat block. Break it and a cat drops out, twists upright in mid-air and lands on its feet.
+// For a few turns it prowls the floor and plays with the balls coming back down: some it pats back
+// up into play, some it pounces on and keeps (lost for that turn only).
+const CAT_TURNS = 4, CAT_COATS = [['#f4a259', '#c96d2b', '#fff3e0'], ['#9aa3b5', '#6b7385', '#eef2f8'], ['#3a3340', '#1e1a24', '#f4f0ff']];
+function spawnCat(b) {
+  st('cats'); Sound.play('meow');
+  S.cat = { x: b.c + 0.5, dir: chance(0.5) ? 1 : -1, turns: CAT_TURNS, coat: rnd(CAT_COATS.length), held: 0,
+    fall: { y: b.r + 0.5, vy: 0, rot: Math.PI }, state: 'walk', t: 0, cool: 0, sitT: 0 };
+  burst(b.c + 0.5, b.r + 0.5, '#ffc078', 14);
+  floatText(b.c + 0.5, b.r + 0.2, 'Meow!', '#ffc078');
+}
+function catReady() { const k = S.cat; return k && !k.fall && !k.leave && k.cool <= 0 && k.state !== 'pounce'; }
+// ball vs cat, called from stepBall when a ball is coming down near the floor; true if the cat took it
+function catPlay(o) {
+  const k = S.cat;
+  if (!catReady() || o.vy <= 0 || o.y < FLOOR - 1.1 || Math.abs(o.x - k.x) > 0.7 || o.missile) return false;
+  k.dir = Math.sign(o.x - k.x) || k.dir;
+  if (k.held < 6 && chance(0.4)) {
+    // pounce: a leap onto the ball, which it keeps
+    o.dead = true; k.held++; st('caught');
+    k.state = 'pounce'; k.t = 0; k.px = k.x; k.tx = Math.max(0.4, Math.min(W - 0.4, o.x)); k.cool = 0.9;
+    Sound.play('pounce');
+    return true;
+  }
+  // pat: a quick swipe that sends the ball back up at a random angle
+  const a = -Math.PI / 2 + (Math.random() - 0.5) * 1.6;
+  o.vx = Math.cos(a) * SPEED; o.vy = Math.sin(a) * SPEED; o.y = Math.min(o.y, FLOOR - 0.5); fixAngle(o);
+  o.color = '#ffc078';
+  k.state = 'pat'; k.t = 0; k.cool = 0.55; st('pats');
+  Sound.play('pat');
+  return false;
+}
+function updateCat(dt) {
+  const k = S.cat; if (!k) return;
+  k.t += dt; k.anim = (k.anim || 0) + dt;
+  if (k.cool > 0) k.cool -= dt;
+  if (k.fall) {   // falling: rights itself in the first half of the drop
+    const f = k.fall; f.vy += 22 * dt; f.y += f.vy * dt; f.rot = Math.max(0, f.rot - dt * 9);
+    if (f.y >= FLOOR) { k.fall = null; k.land = 0.25; Sound.play('catland'); burst(k.x, FLOOR - 0.05, '#cfc6ea', 8); }
+    return;
+  }
+  if (k.land > 0) k.land -= dt;
+  if (k.leave) { k.x += k.dir * 2.6 * dt; if (k.x < -1.5 || k.x > W + 1.5) S.cat = null; return; }
+  if (k.state === 'pounce') {
+    const e = Math.min(1, k.t / 0.35); k.x = k.px + (k.tx - k.px) * e;
+    if (e >= 1) { k.state = 'sit'; k.t = 0; k.sitT = 0.8; }
+    return;
+  }
+  if (k.state === 'pat') { if (k.t > 0.3) { k.state = 'walk'; k.t = 0; } return; }
+  if (k.state === 'sit') { if ((k.sitT -= dt) <= 0) { k.state = 'walk'; k.t = 0; } return; }
+  // walking: chase the nearest ball that is coming down, otherwise wander and now and then sit
+  let tgt = null, bd = Infinity;
+  if (mode === 'run') for (const o of balls) if (o.vy > 0 && o.y > FLOOR - 5) { const d = Math.abs(o.x - k.x) + (FLOOR - o.y) * 0.3; if (d < bd) { bd = d; tgt = o; } }
+  if (tgt) {
+    const dx = tgt.x - k.x; k.dir = Math.sign(dx) || k.dir;
+    k.x += Math.sign(dx) * Math.min(Math.abs(dx), 2.4 * dt); k.run = true;
+  } else {
+    k.run = false;
+    k.x += k.dir * 0.45 * dt;
+    if (k.x < 0.5 || k.x > W - 0.5) k.dir = -k.dir;
+    if (chance(dt * 0.25)) { k.state = 'sit'; k.sitT = 1.5 + Math.random() * 2.5; }
+  }
+  k.x = Math.max(0.4, Math.min(W - 0.4, k.x));
+}
+function catTurn() {
+  const k = S.cat; if (!k) return;
+  if (k.fall) { k.fall = null; }
+  if (k.leave) { S.cat = null; return; }
+  if (--k.turns <= 0) {
+    k.leave = true; k.dir = k.x < W / 2 ? -1 : 1; k.state = 'walk';
+    floatText(k.x, FLOOR - 1, k.held ? 'Bye! (kept ' + k.held + ')' : 'Bye!', '#ffc078');
+    Sound.play('meow');
+  }
+  k.held = 0;   // caught balls only count for the turn they were caught
+}
+function drawCat(time) {
+  const k = S.cat; if (!k) return;
+  const [fur, dark, light] = CAT_COATS[k.coat || 0];
+  let x = k.x, y = FLOOR, rot = 0, sq = 0, lift = 0;
+  if (k.fall) { y = k.fall.y; rot = k.fall.rot; }
+  if (k.land > 0) sq = Math.sin(k.land / 0.25 * Math.PI) * 0.25;
+  if (k.state === 'pounce') lift = Math.sin(Math.min(1, k.t / 0.35) * Math.PI) * 0.55;
+  const sit = k.state === 'sit' && !k.fall && !k.leave;
+  const walk = !k.fall && !sit && k.state !== 'pounce';
+  const ph = (k.anim || 0) * (k.run || k.leave ? 16 : 8);
+  ctx.save(); ctx.translate(x, y - lift); ctx.rotate(rot * (k.dir || 1)); ctx.scale(1.4 * (k.dir || 1) * (1 + sq * 0.6), 1.4 * (1 - sq));
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  // shadow
+  if (!k.fall) { ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.beginPath(); ctx.ellipse(0, -0.01 + lift, 0.3, 0.035, 0, 0, Math.PI * 2); ctx.fill(); }
+  // tail: swishes, stands up when sitting
+  const sw = Math.sin(time / (sit ? 320 : 180)) * 0.35;
+  ctx.strokeStyle = fur; ctx.lineWidth = 0.065;
+  ctx.beginPath(); ctx.moveTo(-0.24, sit ? -0.12 : -0.26);
+  if (sit) ctx.bezierCurveTo(-0.42, -0.1, -0.42 + sw * 0.2, -0.02, -0.3 + sw * 0.2, -0.03);
+  else ctx.bezierCurveTo(-0.38, -0.3, -0.42 + sw * 0.15, -0.5, -0.33 + sw * 0.2, -0.58);
+  ctx.stroke();
+  // legs
+  ctx.strokeStyle = dark; ctx.lineWidth = 0.055;
+  const legs = sit ? [[-0.14, 0], [0.12, 0]] : [[-0.17, Math.sin(ph) * 0.06], [-0.09, -Math.sin(ph) * 0.06], [0.1, -Math.sin(ph) * 0.06], [0.17, Math.sin(ph) * 0.06]];
+  const pat = k.state === 'pat' ? Math.sin(Math.min(1, k.t / 0.3) * Math.PI) : 0;
+  for (let i = 0; i < legs.length; i++) {
+    const [lx, sx] = legs[i], front = i === legs.length - 1;
+    ctx.beginPath(); ctx.moveTo(lx, sit ? -0.12 : -0.18);
+    if (front && pat) ctx.lineTo(lx + 0.16 * pat, -0.18 - 0.2 * pat);   // swiping paw
+    else ctx.lineTo(lx + (walk ? sx : 0), -0.02);
+    ctx.stroke();
+  }
+  // body
+  ctx.fillStyle = fur;
+  if (sit) { ctx.beginPath(); ctx.ellipse(-0.04, -0.2, 0.19, 0.17, -0.3, 0, Math.PI * 2); ctx.fill(); }
+  else { ctx.beginPath(); ctx.ellipse(0, -0.25, 0.25, 0.11, 0, 0, Math.PI * 2); ctx.fill(); }
+  // stripes
+  ctx.strokeStyle = dark; ctx.lineWidth = 0.025;
+  for (const sx of sit ? [-0.1, -0.02] : [-0.1, 0, 0.1]) { ctx.beginPath(); ctx.moveTo(sx, sit ? -0.34 : -0.35); ctx.lineTo(sx - 0.02, sit ? -0.28 : -0.3); ctx.stroke(); }
+  // head
+  const hx = sit ? 0.1 : 0.24, hy = sit ? -0.4 : -0.36;
+  ctx.fillStyle = fur; ctx.beginPath(); ctx.arc(hx, hy, 0.12, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(hx - 0.1, hy - 0.05); ctx.lineTo(hx - 0.08, hy - 0.2); ctx.lineTo(hx - 0.01, hy - 0.1); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(hx + 0.02, hy - 0.1); ctx.lineTo(hx + 0.09, hy - 0.2); ctx.lineTo(hx + 0.11, hy - 0.04); ctx.fill();
+  ctx.fillStyle = light; ctx.beginPath(); ctx.ellipse(hx + 0.05, hy + 0.05, 0.06, 0.04, 0, 0, Math.PI * 2); ctx.fill();
+  // eyes: slow blinks when sitting, wide when pouncing
+  const blink = sit && (time % 2600) < 300;
+  ctx.fillStyle = '#7dff6a';
+  if (blink) { ctx.fillStyle = dark; ctx.fillRect(hx - 0.02, hy - 0.02, 0.05, 0.012); ctx.fillRect(hx + 0.06, hy - 0.02, 0.04, 0.012); }
+  else {
+    const er = k.state === 'pounce' ? 0.03 : 0.022;
+    ctx.beginPath(); ctx.arc(hx + 0.005, hy - 0.015, er, 0, Math.PI * 2); ctx.arc(hx + 0.08, hy - 0.015, er * 0.85, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#111'; ctx.fillRect(hx, hy - 0.035, 0.01, 0.04); ctx.fillRect(hx + 0.075, hy - 0.035, 0.009, 0.04);
+  }
+  ctx.fillStyle = '#ff8fa8'; ctx.beginPath(); ctx.arc(hx + 0.1, hy + 0.03, 0.014, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,0.6)'; ctx.lineWidth = 0.008;
+  for (const wy of [0.03, 0.05]) { ctx.beginPath(); ctx.moveTo(hx + 0.1, hy + wy); ctx.lineTo(hx + 0.22, hy + wy - 0.02 + (wy - 0.04)); ctx.stroke(); }
+  ctx.restore();
+  // a caught ball held under a paw while it sits
+  if (sit && k.held) { ctx.fillStyle = '#ffc078'; ctx.beginPath(); ctx.arc(x + (k.dir || 1) * 0.42, FLOOR - R, R, 0, Math.PI * 2); ctx.fill(); }
+  if (!k.fall && !k.leave && k.held) text(`${k.held} caught`, x, FLOOR - 0.95, 0.16, LABEL, '#ffc078');
 }
 
 // ---------- Flamingo Fever ----------
@@ -1291,6 +1437,7 @@ function endTurn() {
     return rb.r < ROWS && rb.left > 0;
   });
   if (S.ufo && !S.ufo.leaving && --S.ufo.turns <= 0) S.ufo.leaving = true;
+  catTurn();
   if (!S.fever) maybeSpawnUfo();   // one hazard at a time
   feverTurn();
   resolveChainFx();
@@ -1382,6 +1529,7 @@ function stepBall(o, h) {
   }
   if (flamCollide(o)) return;
   eggCollide(o);
+  if (S.cat && catPlay(o)) return;
   if (o.y >= FLOOR - R && o.vy > 0) {
     if (o.lives > 0) { Sound.play('bounce'); o.lives--; o.y = FLOOR - R; o.vy = -Math.abs(o.vy); burst(o.x, FLOOR, '#5fd4ff', 10); flashes.push({ c: o.x - 0.5, r: FLOOR - 0.12, w: 1, h: 0.12, color: '95,212,255', t: 0.3 }); }
     else { Sound.play('land'); o.done = true; if (!o.clone && !o.extra && firstLand == null) firstLand = o.x; return; }
@@ -1447,7 +1595,7 @@ function burst(x, y, color, n) {
   if (document.getElementById('status')) return;
   const old = document.getElementById('dblBtn'); if (old) old.remove();   // button from older pages
   const st = document.createElement('style');
-  st.textContent = "  #status { width:100%; max-width:var(--w,480px); display:flex; align-items:center; gap:6px; padding:0 12px 6px; min-height:34px; overflow:hidden; }\n  #chips { display:flex; gap:6px; overflow:hidden; }\n  .chip { display:flex; align-items:center; gap:5px; padding:3px 9px 3px 6px; border-radius:10px; font-size:12px; line-height:1;\n    background:#1d1636; border:1px solid #3a2f5c; color:var(--muted); white-space:nowrap; flex:0 0 auto; }\n  .chip b { font-family:'Russo One', sans-serif; font-weight:400; font-size:14px; color:var(--text); }\n  .chip small { font-size:10px; text-transform:uppercase; letter-spacing:.04em; }\n  .chip .ci { font-size:15px; }\n  #dblBtn { font-weight:400; }\n  #dblBtn.empty { opacity:.4; }\n  #dblBtn.ready { border-color:#ffd54a; color:#ffd54a; box-shadow:0 0 0 1px rgba(255,213,74,.25); }\n  #dblBtn.armed { background:#ffd54a; border-color:#ffd54a; color:#1a1300; }\n  #dblBtn.armed b { color:#1a1300; }\n  .chip.ufo { border-color:#7fdc5c; color:#9dff7a; }\n  .chip.fever { border-color:#ff7eb6; color:#ff9fc9; }\n  .chip.chain { border-color:#b47cff; color:#d6a8ff; }\n  .chip.rocket { border-color:#ff7a3d; color:#ffab7a; }\n  .chip.missile { border-color:#ff5a6e; color:#ff9aa6; }\n";
+  st.textContent = "  #status { width:100%; max-width:var(--w,480px); display:flex; align-items:center; gap:6px; padding:0 12px 6px; min-height:34px; overflow:hidden; }\n  #chips { display:flex; gap:6px; overflow:hidden; }\n  .chip { display:flex; align-items:center; gap:5px; padding:3px 9px 3px 6px; border-radius:10px; font-size:12px; line-height:1;\n    background:#1d1636; border:1px solid #3a2f5c; color:var(--muted); white-space:nowrap; flex:0 0 auto; }\n  .chip b { font-family:'Russo One', sans-serif; font-weight:400; font-size:14px; color:var(--text); }\n  .chip small { font-size:10px; text-transform:uppercase; letter-spacing:.04em; }\n  .chip .ci { font-size:15px; }\n  #dblBtn { font-weight:400; }\n  #dblBtn.empty { opacity:.4; }\n  #dblBtn.ready { border-color:#ffd54a; color:#ffd54a; box-shadow:0 0 0 1px rgba(255,213,74,.25); }\n  #dblBtn.armed { background:#ffd54a; border-color:#ffd54a; color:#1a1300; }\n  #dblBtn.armed b { color:#1a1300; }\n  .chip.ufo { border-color:#7fdc5c; color:#9dff7a; }\n  .chip.fever { border-color:#ff7eb6; color:#ff9fc9; }\n  .chip.chain { border-color:#b47cff; color:#d6a8ff; }\n  .chip.cat { border-color:#ffc078; color:#ffd3a3; }\n  .chip.rocket { border-color:#ff7a3d; color:#ffab7a; }\n  .chip.missile { border-color:#ff5a6e; color:#ff9aa6; }\n";
   document.head.appendChild(st);
   document.getElementById('hud').insertAdjacentHTML('afterend', '<div id="status">\n    <button id="dblBtn" class="chip" aria-label="Double barrel: tap to arm"><span class="ci">⇈</span><span><b id="dblN">0</b> <small>Double barrel</small></span></button>\n    <span id="chips"></span>\n  </div>');
 })();
@@ -1531,9 +1679,9 @@ function draw(time) {
     ctx.beginPath(); ctx.moveTo(p[0][0], p[0][1]); for (let i = 1; i < p.length; i++) ctx.lineTo(p[i][0], p[i][1]); ctx.closePath();
     const sq = b.squash > 0 ? Math.sin(b.squash / 0.25 * Math.PI) * 0.12 : 0;
     if (sq) { ctx.save(); ctx.translate(0, (b.r + 1) * sq); ctx.scale(1, 1 - sq); }
-    if (b.bomb || b.robot) {
-      ctx.fillStyle = b.bomb ? '#3a2410' : '#26344a'; ctx.fill();
-      ctx.lineWidth = 0.05; ctx.strokeStyle = b.bomb ? '#ffb347' : '#8fd3ff'; ctx.stroke();
+    if (b.bomb || b.robot || b.cat) {
+      ctx.fillStyle = b.bomb ? '#3a2410' : b.cat ? '#3a2a1c' : '#26344a'; ctx.fill();
+      ctx.lineWidth = 0.05; ctx.strokeStyle = b.bomb ? '#ffb347' : b.cat ? '#ffc078' : '#8fd3ff'; ctx.stroke();
     } else drawBlockBody(b, p);
     if (sq) ctx.restore();
     let [tx, ty] = b.shape === 'tri' ? polyCentroid(p) : [b.c + 0.5, b.r + 0.5];
@@ -1542,6 +1690,9 @@ function draw(time) {
       ty = b.r + 0.68;
     } else if (b.robot) {
       text('🤖', b.c + 0.5, b.r + 0.3, 0.26, 'SIZE ' + EMOJI);
+      ty = b.r + 0.68;
+    } else if (b.cat) {
+      text('🐱', b.c + 0.5, b.r + 0.3, 0.26, 'SIZE ' + EMOJI);
       ty = b.r + 0.68;
     }
     const s = String(b.hp);
@@ -1563,6 +1714,7 @@ function draw(time) {
   for (const a of S.items) if (a.kind === 'portalIn') for (const o of outs) drawPortalLink(a, o, time);
   for (const w of winks) drawWink(w);
   for (const rb of S.robots || []) drawRobot(rb, time);
+  drawCat(time);
   drawLedges(time);
   if (S.fever) for (const e of S.eggs || []) drawEgg(e, time);
   for (const f of S.flamingos || []) drawFlamingo(f, time);
@@ -2013,6 +2165,7 @@ function updateStatus() {
   const n = S.barrels || 0, chips = [];
   if (S.fever) chips.push(['fever', '🦩', S.fever.turns, S.fever.turns === 1 ? 'turn' : 'turns']);
   if (S.ufo && !S.ufo.leaving) chips.push(['ufo', '🛸', S.ufo.turns, S.ufo.turns === 1 ? 'turn' : 'turns']);
+  if (S.cat && !S.cat.leave) chips.push(['cat', '🐱', S.cat.turns, S.cat.turns === 1 ? 'turn' : 'turns']);
   if (S.chain) chips.push(['chain', '⛓', `${S.chain.next - 1}/${S.chain.size}`, 'chain']);
   const pw = S.power || {}, live = mode === 'run';
   if (pw.rocket || (live && rocketShot)) chips.push(['rocket', '🚀', pw.rocket, (pw.rocket === 1 ? 'shot' : 'shots') + ' left']);
@@ -2085,6 +2238,7 @@ function frame(t) {
     });
     if (S.ufo && S.ufo.gulp > 0) S.ufo.gulp -= dt;
     updateFlamingos(dt);
+    updateCat(dt);
     for (const it of S.items) if (it.born != null && it.born < 1) it.born = Math.min(1, it.born + dt * 3);
     winks = winks.filter(w => {
       const before = w.t; w.t -= dt;
