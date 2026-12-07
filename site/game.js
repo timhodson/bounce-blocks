@@ -153,7 +153,7 @@ function prunePortals() {
   if (ins === outs) return;
   S.items = S.items.filter(it => {
     if (it.kind !== 'portalIn' && it.kind !== 'portalOut') return true;
-    winks.push({ x: it.c + 0.5, y: it.r + 0.5, into: it.kind === 'portalIn', t: 0.7 });
+    winks.push({ x: it.c + 0.5, y: it.r + 0.5, into: it.kind === 'portalIn', t: 0.7 }); Sound.play('wink');
     return false;
   });
 }
@@ -169,6 +169,116 @@ function spawnPortals(c) {
     S.items.push({ id: S.nextId++, c: x, r, kind: 'portalOut' });
   }
 }
+
+// ---------- sound ----------
+// Every effect is synthesised with Web Audio, so there are no sound files and it works offline.
+// Busy effects (hits, pops, landings) are rate-limited so a stream of balls doesn't turn into noise.
+const Sound = (() => {
+  let ac = null, master = null, noiseBuf = null, voices = 0, hum = null;
+  let on = localStorage.getItem('bounceblocks.sound') !== '0';
+  const last = {};
+  function unlock() {
+    if (!ac) {
+      const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
+      ac = new AC();
+      const comp = ac.createDynamicsCompressor(); comp.threshold.value = -14; comp.ratio.value = 6;
+      master = ac.createGain(); master.gain.value = 0.55; master.connect(comp); comp.connect(ac.destination);
+      noiseBuf = ac.createBuffer(1, ac.sampleRate, ac.sampleRate);
+      const d = noiseBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    }
+    if (ac.state === 'suspended') ac.resume();
+  }
+  function ready(key, ms, important) {
+    if (!on || !ac || ac.state !== 'running') return false;
+    if (!important && voices > 28) return false;
+    if (key) { const t = performance.now(); if (last[key] && t - last[key] < ms) return false; last[key] = t; }
+    return true;
+  }
+  function env(g, t0, vol, attack, dur) {
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(Math.max(0.0002, vol), t0 + attack);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+  }
+  function tone(f, dur, { type = 'sine', vol = 0.15, f2, when = 0, attack = 0.005, vib = 0 } = {}) {
+    const t0 = ac.currentTime + when, o = ac.createOscillator(), g = ac.createGain();
+    o.type = type; o.frequency.setValueAtTime(f, t0);
+    if (f2) o.frequency.exponentialRampToValueAtTime(f2, t0 + dur);
+    if (vib) { const l = ac.createOscillator(), lg = ac.createGain(); l.frequency.value = 7; lg.gain.value = vib; l.connect(lg); lg.connect(o.frequency); l.start(t0); l.stop(t0 + dur + 0.05); }
+    env(g, t0, vol, attack, dur);
+    o.connect(g); g.connect(master); voices++; o.onended = () => voices--;
+    o.start(t0); o.stop(t0 + dur + 0.03);
+  }
+  function noise(dur, { vol = 0.1, f = 1000, f2, q = 1, type = 'bandpass', when = 0, attack = 0.003 } = {}) {
+    const t0 = ac.currentTime + when, s = ac.createBufferSource(), fl = ac.createBiquadFilter(), g = ac.createGain();
+    s.buffer = noiseBuf; s.playbackRate.value = 0.8 + Math.random() * 0.4;
+    fl.type = type; fl.Q.value = q; fl.frequency.setValueAtTime(f, t0);
+    if (f2) fl.frequency.exponentialRampToValueAtTime(f2, t0 + dur);
+    env(g, t0, vol, attack, dur);
+    s.connect(fl); fl.connect(g); g.connect(master); voices++; s.onended = () => voices--;
+    s.start(t0, Math.random() * 0.5); s.stop(t0 + dur + 0.03);
+  }
+  const notes = (fs, step, opt) => fs.forEach((f, i) => tone(f, opt.dur || 0.14, { ...opt, when: i * step }));
+  const FX = {
+    hit: p => ready('hit', 28) && tone(240 + p * 700, 0.06, { type: 'triangle', vol: 0.1 }),
+    pop: () => ready('pop', 35) && (tone(520, 0.09, { f2: 1100, vol: 0.14 }), noise(0.05, { f: 3500, type: 'highpass', vol: 0.05 })),
+    boom: big => ready('boom', 60, true) && (noise(big ? 1 : 0.6, { f: 900, f2: 80, type: 'lowpass', vol: big ? 0.8 : 0.55 }),
+      tone(130, big ? 0.8 : 0.5, { f2: 35, vol: 0.5 })),
+    launch: () => ready(null, 0, true) && noise(0.16, { f: 1400, f2: 400, vol: 0.09 }),
+    shoot: () => ready('shoot', 70) && tone(900, 0.03, { f2: 600, vol: 0.035 }),
+    land: () => ready('land', 90) && tone(170, 0.04, { vol: 0.035 }),
+    bounce: () => ready('bounce', 60) && tone(260, 0.12, { f2: 620, vol: 0.09 }),
+    ding: () => ready('ding', 40) && (tone(1320, 0.16, { vol: 0.12 }), tone(1980, 0.2, { vol: 0.06, when: 0.04 })),
+    zap: () => ready('zap', 70) && (noise(0.2, { f: 3200, q: 1.5, vol: 0.22 }), tone(2000, 0.15, { f2: 180, type: 'sawtooth', vol: 0.05 })),
+    scatter: () => ready('scatter', 60) && tone(300, 0.14, { f2: 800, vol: 0.12, vib: 40 }),
+    fire: () => ready('fire', 60) && noise(0.28, { f: 350, f2: 2200, vol: 0.14 }),
+    life: () => ready('life', 60) && notes([880, 1109, 1319], 0.05, { vol: 0.08, dur: 0.12 }),
+    split: () => ready('split', 50) && (tone(700, 0.05, { type: 'square', vol: 0.05 }), tone(1050, 0.05, { type: 'square', vol: 0.05, when: 0.05 })),
+    freeze: () => ready('freeze', 80, true) && (notes([2093, 2637, 3136], 0.03, { vol: 0.05, dur: 0.25 }), noise(0.35, { f: 6000, type: 'highpass', vol: 0.03 })),
+    halve: () => ready('halve', 80, true) && notes([784, 587, 392], 0.06, { type: 'triangle', vol: 0.1, dur: 0.12 }),
+    double: () => ready('double', 80, true) && notes([196, 262, 392], 0.06, { type: 'square', vol: 0.06, dur: 0.12 }),
+    hole: () => ready('hole', 60) && tone(420, 0.25, { f2: 55, vol: 0.16 }),
+    warp: () => ready('warp', 60) && (tone(220, 0.15, { f2: 1300, vol: 0.08 }), tone(1300, 0.15, { f2: 260, vol: 0.06, when: 0.1 })),
+    clear: () => ready(null, 0, true) && (notes([523, 659, 784], 0.09, { type: 'triangle', vol: 0.14, dur: 0.14 }),
+      tone(1047, 0.5, { type: 'triangle', vol: 0.16, when: 0.27 }), tone(1319, 0.5, { vol: 0.06, when: 0.27 })),
+    firework: () => ready('firework', 45) && (noise(0.25, { f: 2600, q: 0.8, vol: 0.12 }), tone(1500, 0.1, { f2: 700, vol: 0.05 })),
+    ufo: () => ready(null, 0, true) && (tone(420, 0.9, { f2: 900, vol: 0.09, vib: 30, attack: 0.08 }), tone(900, 0.6, { f2: 520, vol: 0.07, vib: 30, when: 0.8 })),
+    abduct: () => ready('abduct', 50) && tone(500, 0.2, { f2: 1600, vol: 0.07 }),
+    robot: () => ready(null, 0, true) && notes([300, 450, 600, 900], 0.06, { type: 'square', vol: 0.05, dur: 0.05 }),
+    hop: () => ready('hop', 60) && tone(320, 0.08, { f2: 640, type: 'square', vol: 0.035 }),
+    stomp: () => ready('stomp', 60) && (noise(0.12, { f: 320, type: 'lowpass', vol: 0.25 }), tone(95, 0.12, { f2: 45, vol: 0.22 })),
+    over: () => ready(null, 0, true) && notes([523, 392, 330, 262], 0.22, { type: 'triangle', vol: 0.13, dur: 0.3 }),
+    undo: () => ready(null, 0, true) && tone(800, 0.09, { f2: 480, vol: 0.08 }),
+    arm: () => ready(null, 0, true) && tone(600, 0.12, { f2: 1200, type: 'square', vol: 0.05 }),
+    wink: () => ready('wink', 60, true) && tone(1500, 0.28, { f2: 260, vol: 0.08 }),
+  };
+  // the UFO's beam hums while balls are flying
+  function setHum(active) {
+    if (!ac || !on) active = false;
+    if (active && !hum && ac && ac.state === 'running') {
+      const o = ac.createOscillator(), f = ac.createBiquadFilter(), g = ac.createGain(), l = ac.createOscillator(), lg = ac.createGain();
+      o.type = 'sawtooth'; o.frequency.value = 95; f.type = 'lowpass'; f.frequency.value = 420;
+      l.frequency.value = 5; lg.gain.value = 6; l.connect(lg); lg.connect(o.frequency);
+      g.gain.value = 0.0001; g.gain.exponentialRampToValueAtTime(0.05, ac.currentTime + 0.3);
+      o.connect(f); f.connect(g); g.connect(master); o.start(); l.start();
+      hum = { o, l, g };
+    } else if (!active && hum) {
+      const h = hum; hum = null;
+      h.g.gain.cancelScheduledValues(ac.currentTime); h.g.gain.setValueAtTime(h.g.gain.value, ac.currentTime);
+      h.g.gain.exponentialRampToValueAtTime(0.0001, ac.currentTime + 0.25);
+      h.o.stop(ac.currentTime + 0.3); h.l.stop(ac.currentTime + 0.3);
+    }
+  }
+  return {
+    unlock, setHum,
+    pause(hidden) { if (!ac) return; if (hidden) ac.suspend(); else if (on) ac.resume(); },
+    play(name, arg) { try { if (FX[name]) FX[name](arg); } catch (e) {} },
+    get on() { return on; },
+    toggle() { on = !on; localStorage.setItem('bounceblocks.sound', on ? '1' : '0'); if (on) { unlock(); FX.ding(); } else setHum(false); return on; },
+  };
+})();
+document.addEventListener('pointerdown', () => Sound.unlock(), { capture: true });
+// go quiet when the app is in the background
+document.addEventListener('visibilitychange', () => { if (document.hidden) Sound.setHum(false); Sound.pause(document.hidden); });
 
 // ---------- saving ----------
 function save() {
@@ -270,6 +380,7 @@ function destroy(b) {
   if (b.robot) spawnRobot(b);
   if (S.blocks.length === 0 && mode === 'run' && !clearedThisTurn) boardCleared();
   burst(b.c + 0.5, b.r + 0.5, b.bomb ? '#ffb347' : colorFor(b), b.bomb ? 26 : 12);
+  Sound.play(b.bomb ? 'boom' : 'pop');
   if (b.bomb) {
     // two-ring blast: the 8 neighbours take 3x the bomb's level, the ring beyond takes 1x
     flashes.push({ c: b.c - 2, r: b.r - 2, w: 5, h: 5, color: '255,120,40', t: 0.25 });
@@ -291,6 +402,7 @@ function areaBlocks(c, r) {
 }
 
 function triggerItem(it, ball) {
+  Sound.play({ plus: 'ding', zapH: 'zap', zapV: 'zap', zapX: 'zap', portalIn: 'warp', portalOut: 'warp' }[it.kind] || it.kind);
   const cx = it.c + 0.5, cy = it.r + 0.5;
   switch (it.kind) {
     case 'plus':
@@ -352,6 +464,7 @@ function removeItem(it) { const i = S.items.indexOf(it); if (i >= 0) S.items.spl
 
 // ---------- board clear ----------
 function boardCleared() {
+  Sound.play('clear');
   clearedThisTurn = true;
   st('clears');
   S.barrels++;
@@ -373,6 +486,7 @@ function boardCleared() {
   queue = 0;
 }
 function explodeRocket(k) {
+  Sound.play('firework');
   const n = 46, palette = [k.color, '#fff', k.color, '#ffd54a'];
   for (let i = 0; i < n; i++) {
     const a = (i / n) * Math.PI * 2 + Math.random() * 0.2, sp = 2.2 + Math.random() * 1.6;
@@ -387,6 +501,7 @@ function explodeRocket(k) {
 // from block to block, stomping each one it lands on. It runs out after 8 stomps.
 const HOP = 0.42;
 function spawnRobot(b) {
+  Sound.play('robot');
   st('robots');
   S.robots = S.robots || [];
   S.robots.push({ id: S.nextId++, c: b.c, r: b.r, left: 8, power: Math.max(1, Math.ceil(b.robot / 2)), cd: 0.6, born: 0 });
@@ -409,7 +524,7 @@ function robotTarget(rb) {
 function robotLand(rb) {
   const b = blockAt(rb.c, rb.r);
   if (b) {
-    b.squash = 0.25; rb.left--;
+    b.squash = 0.25; rb.left--; Sound.play('stomp');
     burst(rb.c + 0.5, rb.r + 0.2, '#cfd8e6', 8);
     damage(b, rb.power);
   }
@@ -425,7 +540,7 @@ function updateRobots(dt) {
     const tgt = robotTarget(rb);
     if (!tgt) { rb.cd = 0.5; rb.hops = 99; continue; }
     rb.hops = (rb.hops || 0) + 1;
-    rb.hop = { fc: rb.c, fr: rb.r, t: 0 };
+    rb.hop = { fc: rb.c, fr: rb.r, t: 0 }; Sound.play('hop');
     rb.c = Math.max(0, Math.min(COLS - 1, tgt[0])); rb.r = Math.max(0, Math.min(ROWS - 1, tgt[1]));
     rb.face = Math.sign(rb.c - rb.hop.fc) || rb.face || 1;
   }
@@ -499,6 +614,7 @@ function maybeSpawnUfo() {
   const left = chance(0.5);
   S.ufo = { x: left ? -1.5 : W + 1.5, y: 1 + Math.random() * 2, tx: 1.5 + Math.random() * (W - 3),
     ty: 1.5 + Math.random() * 3, turns: 3 + rnd(3), t: 0 };
+  Sound.play('ufo');
   banner = { t: 0, life: 2.6, title: 'UFO INCOMING!', sub: 'Its beam steals balls. Bombs shoot it down.', hue: 110 };
 }
 function ufoActive() { const u = S.ufo; return u && !u.leaving && u.x > 0.3 && u.x < W - 0.3; }
@@ -550,6 +666,7 @@ function tractor(o, h) {
   return false;
 }
 function ufoDestroyed() {
+  Sound.play('boom', true);
   const u = S.ufo;
   st('ufos');
   S.ufo = null; S.barrels = (S.barrels || 0) + 1;
@@ -636,7 +753,7 @@ function drawUfo(u, time) {
 function fire(dx, dy) {
   undoSnap = JSON.stringify(S, strip);
   save();
-  st('shots'); shotBlocks = 0;
+  st('shots'); shotBlocks = 0; Sound.play('launch');
   const l = Math.hypot(dx, dy);
   aimDir = [dx / l, dy / l];
   queue = S.balls; launchTimer = 0; balls = []; firstLand = null;
@@ -692,6 +809,7 @@ function recall() { if (mode === 'run') { queue = 0; balls = []; endTurn(); } }
 
 function undo() {
   if (!undoSnap || mode === 'run') return;
+  Sound.play('undo');
   S = JSON.parse(undoSnap); S.barrels = S.barrels || 0; S.stats = S.stats || {}; undoSnap = null; mode = 'aim'; armed = false;
   rebuildMap(); save(); hide('over');
 }
@@ -709,6 +827,7 @@ function tick(dt) {
       for (const side of doubleShot ? [-1, 1] : [0]) {
         const x = Math.max(R, Math.min(W - R, S.launchX - aimDir[1] * off * side));
         const y = FLOOR - R + aimDir[0] * off * side * 0.3;
+        Sound.play('shoot');
         balls.push({ x, y: Math.min(FLOOR - R, y), vx: aimDir[0] * SPEED, vy: aimDir[1] * SPEED,
           power: 1, lives: 0, clone: false, extra: side === 1, inside: new Set(),
           color: doubleShot ? '#ffd54a' : undefined });
@@ -741,12 +860,13 @@ function stepBall(o, h) {
       o.vx -= 2 * vn * hit.nx; o.vy -= 2 * vn * hit.ny;
       fixAngle(o);
       o.color = hit.b.bomb ? '#ffb347' : (([h, , l]) => `hsl(${h},90%,${Math.min(78, l + 22)}%)`)(blockTone(hit.b));
+      Sound.play('hit', 1 - Math.min(1, hit.b.hp / Math.max(2, S.level * 2)));
       damage(hit.b, o.power);
     }
   }
   if (o.y >= FLOOR - R && o.vy > 0) {
-    if (o.lives > 0) { o.lives--; o.y = FLOOR - R; o.vy = -Math.abs(o.vy); burst(o.x, FLOOR, '#5fd4ff', 10); flashes.push({ c: o.x - 0.5, r: FLOOR - 0.12, w: 1, h: 0.12, color: '95,212,255', t: 0.3 }); }
-    else { o.done = true; if (!o.clone && !o.extra && firstLand == null) firstLand = o.x; return; }
+    if (o.lives > 0) { Sound.play('bounce'); o.lives--; o.y = FLOOR - R; o.vy = -Math.abs(o.vy); burst(o.x, FLOOR, '#5fd4ff', 10); flashes.push({ c: o.x - 0.5, r: FLOOR - 0.12, w: 1, h: 0.12, color: '95,212,255', t: 0.3 }); }
+    else { Sound.play('land'); o.done = true; if (!o.clone && !o.extra && firstLand == null) firstLand = o.x; return; }
   }
   // specials
   for (const it of S.items) {
@@ -1240,6 +1360,7 @@ function updateHud() {
     : armed ? 'Double barrel ready: aim and fire' : 'Drag to aim, let go to fire';
 }
 function showOver() {
+  Sound.play('over');
   $('overInfo').textContent = `You reached level ${S.level}. Best: ${best}.`;
   $('overStats').innerHTML = statsTable();
   $('overUndoBtn').style.display = undoSnap ? '' : 'none';
@@ -1264,7 +1385,10 @@ $('overUndoBtn').onclick = undo;
 $('undoBtn').onclick = undo;
 $('fastBtn').onclick = () => { fast = !fast; updateHud(); };
 $('recallBtn').onclick = recall;
-$('dblBtn').onclick = () => { if (mode === 'aim' && S.barrels > 0) { armed = !armed; updateHud(); } };
+$('dblBtn').onclick = () => { if (mode === 'aim' && S.barrels > 0) { armed = !armed; if (armed) Sound.play('arm'); updateHud(); } };
+function soundLabel() { $('soundBtn').textContent = Sound.on ? '🔊 Sound: on' : '🔇 Sound: off'; }
+$('soundBtn').onclick = () => { Sound.toggle(); soundLabel(); };
+soundLabel();
 function resetRun() { winks = []; abducted = []; rockets = []; balls = []; queue = 0; beams = []; parts = []; flashes = []; aim = null; banner = null; armed = false; }
 
 document.addEventListener('visibilitychange', () => { if (document.hidden && mode === 'run') { /* simulation simply pauses */ } });
@@ -1326,7 +1450,7 @@ function frame(t) {
     abducted = abducted.filter(a => {
       if ((a.t -= dt) > 0) return true;
       const u = S.ufo;   // gulp
-      if (u) { u.gulp = 0.22; u.eaten = (u.eaten || 0) + 1; st('stolen'); burst(u.x, u.y + 0.1, '#9dff7a', 5); }
+      if (u) { u.gulp = 0.22; u.eaten = (u.eaten || 0) + 1; Sound.play('abduct'); st('stolen'); burst(u.x, u.y + 0.1, '#9dff7a', 5); }
       return false;
     });
     if (S.ufo && S.ufo.gulp > 0) S.ufo.gulp -= dt;
@@ -1336,6 +1460,7 @@ function frame(t) {
       return w.t > 0;
     });
   }
+  Sound.setHum(!paused && mode === 'run' && ufoActive());
   updateLifeChip();
   draw(t);
   requestAnimationFrame(frame);
