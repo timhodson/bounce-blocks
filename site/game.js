@@ -83,20 +83,30 @@ function fmtStat(k, v) {
   }
   return v.toLocaleString();
 }
-// table of this game against the all-time record; a star marks a new best
+// Stats: four headline tiles (this game, with the record underneath), then the full table folded away.
+// A star marks a new best.
+const HEADLINE = ['level', 'blocks', 'bestShot', 'time'];
+const SHORT = { level: 'Level', blocks: 'Blocks', bestShot: 'Best shot', time: 'Time' };
 function statsTable() {
   const a = loadAllTime(), g = gameStats(), done = S.stats.committed;
-  let html = '<table class="stats"><tr><th></th><th>This game</th><th>Best</th><th>All games</th></tr>';
-  for (const [k, label] of STAT_DEFS) {
+  const row = k => {
     const cur = g[k] || 0, prev = a.best[k] || 0;
-    if (!cur && !prev && !['level', 'shots', 'blocks', 'time'].includes(k)) continue;   // never happened yet
-    const isNew = !done && a.games > 0 && cur > prev;
-    const bestV = done ? prev : Math.max(prev, cur);
-    const tot = (k === 'level' || k === 'maxBalls' || k === 'bestShot') ? '' : fmtStat(k, (a.total[k] || 0) + (done ? 0 : cur));
-    html += `<tr class="${isNew ? 'new' : ''}"><td>${label}</td><td>${fmtStat(k, cur)}${isNew ? ' ★' : ''}</td><td>${fmtStat(k, bestV)}</td><td>${tot}</td></tr>`;
+    return { cur, isNew: !done && a.games > 0 && cur > prev, bestV: done ? prev : Math.max(prev, cur) };
+  };
+  let html = '<div class="tiles">';
+  for (const k of HEADLINE) {
+    const r = row(k);
+    html += `<div class="tile${r.isNew ? ' new' : ''}"><small>${SHORT[k]}</small><b>${fmtStat(k, r.cur)}${r.isNew ? ' ★' : ''}</b><span>best ${fmtStat(k, r.bestV)}</span></div>`;
+  }
+  html += '</div><details class="more"><summary>More stats</summary><table class="stats"><tr><th></th><th>This game</th><th>Best</th><th>All games</th></tr>';
+  for (const [k, label] of STAT_DEFS) {
+    const r = row(k);
+    if (!r.cur && !(a.best[k] || 0) && !['level', 'shots', 'blocks', 'time'].includes(k)) continue;   // never happened yet
+    const tot = (k === 'level' || k === 'maxBalls' || k === 'bestShot') ? '' : fmtStat(k, (a.total[k] || 0) + (done ? 0 : r.cur));
+    html += `<tr class="${r.isNew ? 'new' : ''}"><td>${label}</td><td>${fmtStat(k, r.cur)}${r.isNew ? ' ★' : ''}</td><td>${fmtStat(k, r.bestV)}</td><td>${tot}</td></tr>`;
   }
   const games = a.games + (done ? 0 : 1);
-  return html + `</table><p class="statfoot">Game ${games.toLocaleString()} · ★ = new best</p>`;
+  return html + `</table></details><p class="statfoot">Game ${games.toLocaleString()} · ★ = new best</p>`;
 }
 
 function newGame() {
@@ -1322,7 +1332,7 @@ function tick(dt) {
           color: doubleShot ? '#ffd54a' : undefined });
         const nb = balls[balls.length - 1];
         if (special && side !== 1) {
-          if (special === 'rocket') { nb.rocket = true; nb.power = rocketPower(); nb.color = '#ff7a3d'; st('rockets'); Sound.play('rocket'); }
+          if (special === 'rocket') { nb.spiral = 0; nb.sOff = 0; nb.rocket = true; nb.power = rocketPower(); nb.color = '#ff7a3d'; st('rockets'); Sound.play('rocket'); }
           else { nb.missile = true; nb.color = '#e8e8f0'; st('missiles'); Sound.play('rocket'); }
         }
       }
@@ -1343,6 +1353,13 @@ function tick(dt) {
 function stepBall(o, h) {
   if (o.missile) steerMissile(o, h);
   o.x += o.vx * h; o.y += o.vy * h;
+  if (o.spiral != null) {
+    // rockets corkscrew around their path so they stand out from the stream
+    o.spiral += h * 14;
+    const off = 0.28 * Math.sin(o.spiral), d = off - o.sOff, sp = Math.hypot(o.vx, o.vy) || 1;
+    o.x += -o.vy / sp * d; o.y += o.vx / sp * d; o.sOff = off;
+    if (o.x < R) o.x = R; if (o.x > W - R) o.x = W - R;
+  }
   if (o.x < R) { o.x = R; o.vx = Math.abs(o.vx); }
   if (o.x > W - R) { o.x = W - R; o.vx = -Math.abs(o.vx); }
   if (o.y < R) { o.y = R; o.vy = Math.abs(o.vy); }
@@ -1438,6 +1455,7 @@ const cv = document.getElementById('c'), ctx = cv.getContext('2d');
 let scale = 40, dpr = 1;
 
 function resize() {
+  window.scrollTo(0, 0);
   const hud = document.getElementById('hud').offsetHeight + document.getElementById('status').offsetHeight, bar = document.getElementById('bar').offsetHeight;
   // leave out the notch / home-bar areas the page pads for, or the board spills over the bars on iPhones
   const bs = getComputedStyle(document.body);
@@ -1641,7 +1659,8 @@ function draw(time) {
 // rocket balls: a red rocket with a flickering flame; missiles: a grey body, red nose and fins
 function drawRocket(o, time) {
   const a = Math.atan2(o.vy, o.vx), m = o.missile;
-  ctx.save(); ctx.translate(o.x, o.y); ctx.rotate(a); ctx.scale(1.6, 1.6);
+  const depth = o.spiral != null ? 1 + 0.22 * Math.cos(o.spiral) : 1;
+  ctx.save(); ctx.translate(o.x, o.y); ctx.rotate(a); ctx.scale(1.6 * depth, 1.6 * depth);
   const fl = 0.16 + 0.08 * Math.sin(time / 25 + o.x * 9);
   const g = ctx.createLinearGradient(-0.12 - fl, 0, -0.1, 0);
   g.addColorStop(0, 'rgba(255,80,20,0)'); g.addColorStop(0.5, '#ff7a1a'); g.addColorStop(1, '#fff2a8');
@@ -1979,7 +1998,11 @@ soundLabel();
 function resetRun() { folding = []; chainFx = []; floats = []; winks = []; abducted = []; rockets = []; balls = []; queue = 0; beams = []; parts = []; flashes = []; aim = null; banner = null; armed = false; }
 
 document.addEventListener('visibilitychange', () => { if (document.hidden && mode === 'run') { /* simulation simply pauses */ } });
-window.addEventListener('resize', resize);
+// iOS reports the new size late after a rotation, so measure again a moment later too
+const relayout = () => { resize(); setTimeout(resize, 120); setTimeout(resize, 400); };
+window.addEventListener('resize', relayout);
+window.addEventListener('orientationchange', relayout);
+if (window.visualViewport) visualViewport.addEventListener('resize', relayout);
 
 // header chip: how many balls have extra lives and how many floor bounces they have between them
 let lifeShown = '';
