@@ -422,7 +422,7 @@ function roundRect(x, y, w, h, r) {
 // From level 25 a flying saucer can arrive. It wanders slowly over the board for a
 // few turns; balls that enter its tractor beam are pulled up and abducted.
 // A bomb going off near it shoots it down.
-const UFO_FROM = 25, BEAM_LEN = 4.2, BEAM_SPREAD = 0.6;
+const UFO_FROM = 25, BEAM_LEN = 4.6, BEAM_SPREAD = 0.36, REEL = 0.8;
 let abducted = [];
 function maybeSpawnUfo() {
   if (S.ufo || S.level < UFO_FROM || !chance(0.08)) return;
@@ -441,6 +441,10 @@ function updateUfo(dt) {
     if (u.y < -2) S.ufo = null;
     return;
   }
+  if (mode === 'run' && ufoActive() && Math.random() < 0.5) {
+    const below = 0.6 + Math.random() * (BEAM_LEN - 0.6), off = (Math.random() - 0.5) * 2 * (below * BEAM_SPREAD + 0.3);
+    parts.push({ x: u.x + off, y: u.y + below, vx: -off * 1.6, vy: -below * 1.6, t: 0.6, color: 'rgba(190,255,160,0.8)' });
+  }
   const dx = u.tx - u.x, dy = u.ty - u.y, d = Math.hypot(dx, dy);
   const entering = u.x < 0.3 || u.x > W - 0.3;
   const sp = entering ? 3.2 : 0.55;
@@ -456,16 +460,22 @@ function updateUfo(dt) {
 function tractor(o, h) {
   if (!ufoActive()) return false;
   const u = S.ufo, dx = u.x - o.x, dy = u.y - o.y, d = Math.hypot(dx, dy);
-  if (d < 0.4) {
-    o.dead = true;
-    abducted.push({ x: o.x, y: o.y, t: 0.4, color: o.color || '#fff' });
-    return true;
-  }
   const below = -dy;
-  if (below > 0 && below < BEAM_LEN && Math.abs(dx) < below * BEAM_SPREAD + 0.35) {
-    const a = 30 * (1 - below / BEAM_LEN) + 8;
+  const inBeam = below > -0.3 && below < BEAM_LEN && Math.abs(dx) < Math.max(0, below) * BEAM_SPREAD + 0.4;
+  if (inBeam) {
+    // strong pull, strongest near the ship; time spent in the beam (weighted the same way) gets the ball caught
+    const k = 1 - Math.max(0, below) / BEAM_LEN;
+    const a = 75 * k * k + 10;
     o.vx += dx / d * a * h; o.vy += dy / d * a * h;
     const sp = Math.hypot(o.vx, o.vy); o.vx *= SPEED / sp; o.vy *= SPEED / sp;
+    o.color = '#9dff7a';
+    o.beamT = (o.beamT || 0) + h * (0.1 + k * k);
+  }
+  if (d < 0.5 || (o.beamT || 0) > 0.1) {
+    // caught: it leaves play and is reeled up into the saucer
+    o.dead = true;
+    abducted.push({ x: o.x, y: o.y, t: REEL, ang: Math.random() * 6.28, color: o.color || '#fff' });
+    return true;
   }
   return false;
 }
@@ -502,7 +512,8 @@ function drawBeam(u, time) {
 function drawUfo(u, time) {
   const bob = Math.sin(time / 380) * 0.07, x = u.x, y = u.y + bob;
   const tilt = u.leaving ? 0 : Math.max(-0.18, Math.min(0.18, (u.vx || 0) * 0.12));
-  ctx.save(); ctx.translate(x, y); ctx.rotate(tilt);
+  const g = u.gulp > 0 ? Math.sin(u.gulp / 0.22 * Math.PI) * 0.18 : 0;
+  ctx.save(); ctx.translate(x, y); ctx.rotate(tilt); ctx.scale(1 + g, 1 - g * 0.5);
   // glow
   const glow = ctx.createRadialGradient(0, 0.05, 0.1, 0, 0.05, 0.9);
   glow.addColorStop(0, 'rgba(157,255,122,0.25)'); glow.addColorStop(1, 'rgba(157,255,122,0)');
@@ -537,6 +548,7 @@ function drawUfo(u, time) {
       ctx.beginPath(); ctx.arc(x + (i - (u.turns - 1) / 2) * 0.14, y + 0.33, 0.04, 0, Math.PI * 2); ctx.fill();
     }
   }
+  if (u.eaten) text(`${u.eaten} stolen`, x, y - 0.55, 0.18, '700 SIZE -apple-system, system-ui, sans-serif', '#9dff7a');
 }
 
 // ---------- turn flow ----------
@@ -839,11 +851,17 @@ function draw(time) {
     ctx.globalAlpha = 1;
   }
   for (const a of abducted) {
-    const u = S.ufo, f = a.t / 0.4;
-    const ax = u ? u.x + (a.x - u.x) * f : a.x, ay = u ? u.y + (a.y - u.y) * f : a.y;
-    ctx.fillStyle = a.color; ctx.globalAlpha = f;
-    ctx.beginPath(); ctx.arc(ax, ay, R * (0.3 + 0.7 * f), 0, Math.PI * 2); ctx.fill();
-    ctx.globalAlpha = 1;
+    const u = S.ufo, f = a.t / REEL, p = 1 - f, e = p * p;
+    let ax = a.x, ay = a.y;
+    if (u) {
+      // spiral up the beam, slow at first then sucked in
+      ax = a.x + (u.x - a.x) * e + Math.cos(a.ang + p * 14) * 0.28 * f;
+      ay = a.y + (u.y + 0.1 - a.y) * e + Math.sin(a.ang + p * 14) * 0.1 * f;
+    }
+    ctx.globalAlpha = 0.35; ctx.fillStyle = '#9dff7a';
+    ctx.beginPath(); ctx.arc(ax, ay, R * 1.8 * (0.4 + 0.6 * f), 0, Math.PI * 2); ctx.fill();
+    ctx.globalAlpha = 1; ctx.fillStyle = p > 0.6 ? '#9dff7a' : a.color;
+    ctx.beginPath(); ctx.arc(ax, ay, R * (p > 0.8 ? (1 - p) * 5 : 1), 0, Math.PI * 2); ctx.fill();
   }
   if (S.ufo) drawUfo(S.ufo, time);
   for (const k of rockets) {
@@ -1082,7 +1100,13 @@ function frame(t) {
     });
     if (shake > 0) shake -= dt;
     if (mode !== 'run') updateUfo(dt);
-    abducted = abducted.filter(a => (a.t -= dt) > 0);
+    abducted = abducted.filter(a => {
+      if ((a.t -= dt) > 0) return true;
+      const u = S.ufo;   // gulp
+      if (u) { u.gulp = 0.22; u.eaten = (u.eaten || 0) + 1; burst(u.x, u.y + 0.1, '#9dff7a', 5); }
+      return false;
+    });
+    if (S.ufo && S.ufo.gulp > 0) S.ufo.gulp -= dt;
   }
   updateLifeChip();
   draw(t);
