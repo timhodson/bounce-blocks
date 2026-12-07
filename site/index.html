@@ -37,23 +37,6 @@
   #level, #best, #lifeChip b, table.stats td:not(:first-child) { font-family:'Russo One', -apple-system, system-ui, sans-serif; font-weight:400; }
   .stat { display:flex; align-items:center; gap:6px; }
   .stat small { font-size:12px; color:var(--muted); font-weight:600; text-transform:uppercase; letter-spacing:.05em; }
-  #status { width:100%; max-width:var(--w,480px); display:flex; align-items:center; gap:6px; padding:0 12px 6px; min-height:34px; overflow:hidden; }
-  #chips { display:flex; gap:6px; overflow:hidden; }
-  .chip { display:flex; align-items:center; gap:5px; padding:3px 9px 3px 6px; border-radius:10px; font-size:12px; line-height:1;
-    background:#1d1636; border:1px solid #3a2f5c; color:var(--muted); white-space:nowrap; flex:0 0 auto; }
-  .chip b { font-family:'Russo One', sans-serif; font-weight:400; font-size:14px; color:var(--text); }
-  .chip small { font-size:10px; text-transform:uppercase; letter-spacing:.04em; }
-  .chip .ci { font-size:15px; }
-  #dblBtn { font-weight:400; }
-  #dblBtn.empty { opacity:.4; }
-  #dblBtn.ready { border-color:#ffd54a; color:#ffd54a; box-shadow:0 0 0 1px rgba(255,213,74,.25); }
-  #dblBtn.armed { background:#ffd54a; border-color:#ffd54a; color:#1a1300; }
-  #dblBtn.armed b { color:#1a1300; }
-  .chip.ufo { border-color:#7fdc5c; color:#9dff7a; }
-  .chip.fever { border-color:#ff7eb6; color:#ff9fc9; }
-  .chip.chain { border-color:#b47cff; color:#d6a8ff; }
-  .chip.rocket { border-color:#ff7a3d; color:#ffab7a; }
-  .chip.missile { border-color:#ff5a6e; color:#ff9aa6; }
   #wrap { flex:1; width:100%; display:flex; align-items:center; justify-content:center; min-height:0; }
   canvas { display:block; touch-action:none; border-top:2px solid #e9e4f5; border-bottom:2px solid #e9e4f5; }
   button { font:inherit; color:var(--text); background:var(--panel); border:1px solid #3a2f5c; border-radius:12px;
@@ -99,10 +82,6 @@
       <span class="ltxt"><b id="lifeBalls">0</b> <small id="lifeBallsLbl">balls</small><br><b id="lifeLeft">0</b> <small id="lifeLeftLbl">bounces</small></span>
     </div>
     <button class="icon" id="pauseBtn" aria-label="Menu">❚❚</button>
-  </div>
-  <div id="status">
-    <button id="dblBtn" class="chip" aria-label="Double barrel: tap to arm"><span class="ci">⇈</span><span><b id="dblN">0</b> <small>Double barrel</small></span></button>
-    <span id="chips"></span>
   </div>
   <div id="wrap"><canvas id="c"></canvas></div>
   <div id="bar">

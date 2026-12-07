@@ -1,5 +1,5 @@
 // Offline support for the game.
-const CACHE = 'bounceblocks-v29';
+const CACHE = 'bounceblocks-v30';
 const FILES = ['./', './index.html', './game.js', './manifest.webmanifest',
   './icon-192.png', './icon-512.png', './apple-touch-icon.png',
   './fonts/russo-one.woff2', './fonts/lilita-one.woff2'];
@@ -17,7 +17,8 @@ self.addEventListener('fetch', e => {
   const req = e.request;
   if (req.method !== 'GET' || new URL(req.url).origin !== location.origin) return;
   e.respondWith(caches.open(CACHE).then(async cache => {
-    const fresh = fetch(req).then(res => { if (res.ok) cache.put(req, res.clone()); return res; });
+    // no-cache: always check with the server, so the browser's own cache can't hand back an old page
+    const fresh = fetch(req, { cache: 'no-cache' }).then(res => { if (res.ok) cache.put(req, res.clone()); return res; });
     const cached = () => cache.match(req, { ignoreSearch: true })
       .then(r => r || (req.mode === 'navigate' ? cache.match('./index.html') : undefined));
     const timeout = new Promise(r => setTimeout(r, 2500));
