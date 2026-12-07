@@ -39,7 +39,7 @@ let mode = 'aim'; // aim | run | over
 let balls = [], queue = 0, launchTimer = 0, aimDir = null, firstLand = null;
 let runTime = 0, realTime = 0, speedMult = 1, fast = false, acc = 0, collected = 0, freezeNext = false;
 let beams = [], parts = [], flashes = [];
-let rockets = [], portalTurn = 0;
+let rockets = [], portalTurn = 0, portalBack = 0;
 let paused = false, shake = 0, shx = 0, shy = 0;
 let armed = false, doubleShot = false, clearedThisTurn = false, banner = null;
 
@@ -259,15 +259,18 @@ function triggerItem(it, ball) {
       for (const b of areaBlocks(it.c, it.r)) { b.hp *= 2; b.flash = 0.2; }
       flashes.push({ c: it.c - 1, r: it.r - 1, w: 3, h: 3, color: '255,70,100', t: 0.35 });
       removeItem(it); break;
-    case 'portalIn': {
-      // send balls to the exit portals in turn, so they are shared out equally
-      const outs = S.items.filter(i => i.kind === 'portalOut');
-      if (!outs.length) break;
-      const dst = outs[portalTurn++ % outs.length];
-      burst(ball.x, ball.y, '#ff9a3d', 6);
+    case 'portalIn': case 'portalOut': {
+      // two-way: orange sends to blue, blue sends back to orange. With several
+      // portals on the other side, balls are shared out between them in turn.
+      const into = it.kind === 'portalIn';
+      const outs = S.items.filter(i => i.kind === (into ? 'portalOut' : 'portalIn'));
+      if (!outs.length || (ball.tp || 0) >= 6) break;   // cap stops endless loops between portals
+      ball.tp = (ball.tp || 0) + 1;
+      const dst = outs[into ? portalTurn++ % outs.length : portalBack++ % outs.length];
+      burst(ball.x, ball.y, into ? '#ff9a3d' : '#5fd4ff', 6);
       ball.x = dst.c + 0.5; ball.y = dst.r + 0.5; ball.trail = [];
       ball.inside.add(dst.id);
-      burst(ball.x, ball.y, '#5fd4ff', 6);
+      burst(ball.x, ball.y, into ? '#5fd4ff' : '#ff9a3d', 6);
       break;
     }
     case 'hole':
@@ -928,7 +931,6 @@ function drawItem(it, time) {
       }
       ctx.stroke();
     }
-    text(into ? '⇣' : '⇡', x, y + 0.01, 0.16, '800 SIZE -apple-system, system-ui, sans-serif', `rgb(${col})`);
   } else if (it.kind === 'hole') {
     const g = ctx.createRadialGradient(x, y, 0.02, x, y, 0.38);
     g.addColorStop(0, '#000'); g.addColorStop(0.55, '#000'); g.addColorStop(0.8, '#6b3cff'); g.addColorStop(1, 'rgba(107,60,255,0)');
