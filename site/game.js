@@ -629,7 +629,7 @@ function drawUfo(u, time) {
       ctx.beginPath(); ctx.arc(x + (i - (u.turns - 1) / 2) * 0.14, y + 0.33, 0.04, 0, Math.PI * 2); ctx.fill();
     }
   }
-  if (u.eaten) text(`${u.eaten} stolen`, x, y - 0.55, 0.18, '700 SIZE -apple-system, system-ui, sans-serif', '#9dff7a');
+  if (u.eaten) text(`${u.eaten} stolen`, x, y - 0.55, 0.18, LABEL, '#9dff7a');
 }
 
 // ---------- turn flow ----------
@@ -1025,8 +1025,8 @@ function drawBanner() {
   ctx.translate(W / 2, FLOOR * 0.36 + 1.1); ctx.scale(pop, pop); ctx.translate(-W / 2, -(FLOOR * 0.36 + 1.1));
   const hue = banner.hue != null ? banner.hue : (t * 240) % 360;
   const light = banner.hue != null ? 62 + 10 * Math.sin(t * 10) : 70;
-  text(banner.title, W / 2, FLOOR * 0.36 + 0.8, banner.title.length > 14 ? 0.56 : 0.62, NUM, `hsl(${hue},95%,${light}%)`);
-  text(banner.sub, W / 2, FLOOR * 0.36 + 1.55, banner.sub.length > 24 ? 0.24 : 0.34, '700 SIZE -apple-system, system-ui, sans-serif', '#ffd54a');
+  text(banner.title, W / 2, FLOOR * 0.36 + 0.8, banner.title.length > 14 ? 0.6 : 0.68, LABEL, `hsl(${hue},95%,${light}%)`);
+  text(banner.sub, W / 2, FLOOR * 0.36 + 1.55, banner.sub.length > 24 ? 0.24 : 0.34, LABEL, '#ffd54a');
   ctx.restore();
 }
 
@@ -1046,7 +1046,8 @@ function text(str, x, y, size, font, color) {
   ctx.fillText(str, px, py);
   ctx.restore();
 }
-const NUM = '800 SIZE -apple-system, system-ui, sans-serif';
+const NUM = 'SIZE "Russo One", -apple-system, system-ui, sans-serif';      // numbers
+const LABEL = 'SIZE "Lilita One", -apple-system, system-ui, sans-serif';   // words
 const EMOJI = '"Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif';
 // small seeded random, so idle sparks change a few times a second instead of every frame
 function seeded(n) {

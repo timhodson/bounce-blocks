@@ -9,14 +9,18 @@
 <meta name="apple-mobile-web-app-title" content="Bounce Blocks">
 <meta name="theme-color" content="#0e0b1a">
 <link rel="manifest" href="manifest.webmanifest">
+<link rel="preload" href="fonts/russo-one.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/lilita-one.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="icon" href="icon-192.png">
 <title>Bounce Blocks</title>
 <style>
+  @font-face { font-family:'Russo One'; src:url('fonts/russo-one.woff2') format('woff2'); font-display:swap; }
+  @font-face { font-family:'Lilita One'; src:url('fonts/lilita-one.woff2') format('woff2'); font-display:swap; }
   :root { --bg:#0e0b1a; --panel:#17122b; --text:#f3eefc; --muted:#a99cc7; --accent:#ffd54a; }
   * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
   html, body { margin:0; height:100%; background:var(--bg); color:var(--text);
-    font-family:-apple-system, system-ui, "Segoe UI", Roboto, sans-serif;
+    font-family:"Lilita One", -apple-system, system-ui, "Segoe UI", Roboto, sans-serif; font-synthesis:none; letter-spacing:.01em;
     overscroll-behavior:none; user-select:none; -webkit-user-select:none; -webkit-touch-callout:none; }
   body { display:flex; flex-direction:column; align-items:center;
     padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
@@ -30,6 +34,7 @@
   #lifeChip .ltxt { white-space:nowrap; }
   #lifeChip small { font-size:9px; font-weight:700; text-transform:uppercase; letter-spacing:.04em; }
   .lball { width:14px; height:14px; border-radius:50%; background:#fff; box-shadow:0 0 0 3px #13102a, 0 0 0 5px #5fd4ff; margin:5px; flex:0 0 auto; }
+  #level, #best, #lifeChip b, table.stats td:not(:first-child) { font-family:'Russo One', -apple-system, system-ui, sans-serif; font-weight:400; }
   .stat { display:flex; align-items:center; gap:6px; }
   .stat small { font-size:12px; color:var(--muted); font-weight:600; text-transform:uppercase; letter-spacing:.05em; }
   #wrap { flex:1; width:100%; display:flex; align-items:center; justify-content:center; min-height:0; }
@@ -58,6 +63,9 @@
   table.stats tr.new td { color:var(--accent); }
   table.stats tr.new td:nth-child(2) { font-weight:800; }
   .statfoot { font-size:12px; margin:4px 0 14px !important; }
+  .legend div > span:last-child { color:#cfc6ea; }
+  .legend b { color:#fff; }
+  .legend p b { color:var(--text); }
   .legend { text-align:left; font-size:14px; line-height:1.35; }
   .legend div { display:flex; gap:10px; align-items:flex-start; margin:8px 0; }
   .legend .ic { flex:0 0 34px; height:34px; border-radius:50%; display:flex; align-items:center; justify-content:center; font-size:18px; font-weight:800; }
