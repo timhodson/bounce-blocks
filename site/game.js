@@ -185,20 +185,28 @@ const Sound = (() => {
   let ac = null, master = null, noiseBuf = null, voices = 0, hum = null;
   let on = localStorage.getItem('bounceblocks.sound') !== '0';
   const last = {};
+  let stale = false;
+  function build() {
+    const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
+    ac = new AC(); hum = null; voices = 0;
+    const comp = ac.createDynamicsCompressor(); comp.threshold.value = -14; comp.ratio.value = 6;
+    master = ac.createGain(); master.gain.value = 0.55; master.connect(comp); comp.connect(ac.destination);
+    noiseBuf = ac.createBuffer(1, ac.sampleRate, ac.sampleRate);
+    const d = noiseBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  }
+  // Called on every finished tap. iOS sometimes leaves a context stuck ('suspended' or 'interrupted')
+  // even after resume(); when that happens the old context is thrown away and a fresh one built inside the tap.
   function unlock() {
-    if (!ac) {
-      const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
-      ac = new AC();
-      const comp = ac.createDynamicsCompressor(); comp.threshold.value = -14; comp.ratio.value = 6;
-      master = ac.createGain(); master.gain.value = 0.55; master.connect(comp); comp.connect(ac.destination);
-      noiseBuf = ac.createBuffer(1, ac.sampleRate, ac.sampleRate);
-      const d = noiseBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
-    }
-    // iOS reports 'interrupted' after the app was in the background; resume from anything but running
-    if (ac.state !== 'running' && !document.hidden) {
+    if (document.hidden) return;
+    if (ac && stale && ac.state !== 'running') { try { ac.close(); } catch (e) {} ac = null; }
+    stale = false;
+    if (!ac) build();
+    if (!ac) return;
+    if (ac.state !== 'running') {
       ac.resume().catch(() => {});
-      // a silent blip played inside the tap is what actually unlocks audio on older iOS
       try { const b = ac.createBufferSource(); b.buffer = ac.createBuffer(1, 1, 22050); b.connect(ac.destination); b.start(0); } catch (e) {}
+      const mine = ac;
+      setTimeout(() => { if (ac === mine && ac.state !== 'running') stale = true; }, 300);
     }
   }
   function ready(key, ms, important) {
@@ -310,14 +318,20 @@ const Sound = (() => {
   }
   return {
     unlock, setHum,
-    pause(hidden) { if (!ac) return; if (hidden) ac.suspend().catch(() => {}); else if (on) ac.resume().catch(() => {}); },
+    pause(hidden) {
+      if (!ac) return;
+      if (hidden) { ac.suspend().catch(() => {}); return; }
+      // coming back: try to resume; if iOS refuses, the next tap rebuilds the context
+      ac.resume().catch(() => {}); const mine = ac;
+      setTimeout(() => { if (ac === mine && ac.state !== 'running') stale = true; }, 300);
+    },
     play(name, arg) { try { if (FX[name]) FX[name](arg); } catch (e) {} },
     get on() { return on; },
     toggle() { on = !on; localStorage.setItem('bounceblocks.sound', on ? '1' : '0'); if (on) { unlock(); FX.ding(); } else setHum(false); return on; },
   };
 })();
 // iOS only lets audio start from a finished tap (touchend/click), so listen for all of these
-for (const ev of ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown'])
+for (const ev of ['pointerup', 'touchend', 'click', 'keydown'])
   document.addEventListener(ev, () => Sound.unlock(), { capture: true, passive: true });
 // go quiet when the app is in the background
 document.addEventListener('visibilitychange', () => { if (document.hidden) Sound.setHum(false); Sound.pause(document.hidden); });
