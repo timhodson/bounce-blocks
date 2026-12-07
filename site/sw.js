@@ -1,5 +1,5 @@
 // Offline support for the game.
-const CACHE = 'bounceblocks-v16';
+const CACHE = 'bounceblocks-v17';
 const FILES = ['./', './index.html', './game.js', './manifest.webmanifest',
   './icon-192.png', './icon-512.png', './apple-touch-icon.png'];
 

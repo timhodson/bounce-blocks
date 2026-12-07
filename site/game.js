@@ -43,8 +43,62 @@ let rockets = [], portalTurn = 0, portalBack = 0;
 let paused = false, shake = 0, shx = 0, shy = 0;
 let armed = false, doubleShot = false, clearedThisTurn = false, banner = null;
 
+// ---------- stats ----------
+// Each game keeps its own tallies in S.stats. When a game is finished with (a new game is
+// started), they are added to the all-time record: best of each, running totals, games played.
+const STATS_KEY = 'bounceblocks.stats.v1';
+const STAT_DEFS = [
+  ['level', 'Level reached'], ['maxBalls', 'Most balls'], ['shots', 'Shots fired'],
+  ['blocks', 'Blocks destroyed'], ['damage', 'Damage dealt'], ['bestShot', 'Most blocks in one shot'],
+  ['clears', 'Board clears'], ['bombs', 'Bombs set off'], ['zaps', 'Lightning strikes'],
+  ['portals', 'Portal trips'], ['robots', 'Robots built'], ['ufos', 'UFOs shot down'],
+  ['stolen', 'Balls stolen by UFOs'], ['time', 'Time played'],
+];
+let shotBlocks = 0;
+function st(key, n = 1) { if (S && S.stats) S.stats[key] = (S.stats[key] || 0) + n; }
+function loadAllTime() {
+  try { const a = JSON.parse(localStorage.getItem(STATS_KEY)); if (a && a.best) return a; } catch (e) {}
+  return { games: 0, best: {}, total: {} };
+}
+function gameStats() { return { ...S.stats, level: S.level, maxBalls: Math.max(S.stats.maxBalls || 0, S.balls) }; }
+function commitGame() {
+  if (!S || !S.stats || S.stats.committed || !(S.stats.shots > 0)) return;
+  const a = loadAllTime(), g = gameStats();
+  a.games++;
+  for (const [k] of STAT_DEFS) {
+    a.best[k] = Math.max(a.best[k] || 0, g[k] || 0);
+    if (k !== 'level' && k !== 'maxBalls' && k !== 'bestShot') a.total[k] = (a.total[k] || 0) + (g[k] || 0);
+  }
+  S.stats.committed = true;
+  try { localStorage.setItem(STATS_KEY, JSON.stringify(a)); } catch (e) {}
+}
+function fmtStat(k, v) {
+  v = Math.round(v || 0);
+  if (k === 'time') {
+    const h = Math.floor(v / 3600), m = Math.floor(v / 60) % 60, sec = v % 60;
+    return h ? `${h}h ${m}m` : `${m}:${String(sec).padStart(2, '0')}`;
+  }
+  return v.toLocaleString();
+}
+// table of this game against the all-time record; a star marks a new best
+function statsTable() {
+  const a = loadAllTime(), g = gameStats(), done = S.stats.committed;
+  let html = '<table class="stats"><tr><th></th><th>This game</th><th>Best</th><th>All games</th></tr>';
+  for (const [k, label] of STAT_DEFS) {
+    const cur = g[k] || 0, prev = a.best[k] || 0;
+    if (!cur && !prev && !['level', 'shots', 'blocks', 'time'].includes(k)) continue;   // never happened yet
+    const isNew = !done && a.games > 0 && cur > prev;
+    const bestV = done ? prev : Math.max(prev, cur);
+    const tot = (k === 'level' || k === 'maxBalls' || k === 'bestShot') ? '' : fmtStat(k, (a.total[k] || 0) + (done ? 0 : cur));
+    html += `<tr class="${isNew ? 'new' : ''}"><td>${label}</td><td>${fmtStat(k, cur)}${isNew ? ' ★' : ''}</td><td>${fmtStat(k, bestV)}</td><td>${tot}</td></tr>`;
+  }
+  const games = a.games + (done ? 0 : 1);
+  return html + `</table><p class="statfoot">Game ${games.toLocaleString()} · ★ = new best</p>`;
+}
+
 function newGame() {
-  S = { level: 1, balls: 1, launchX: W / 2, nextId: 1, blocks: [], items: [], barrels: 0, robots: [] };
+  commitGame();
+  S = { level: 1, balls: 1, launchX: W / 2, nextId: 1, blocks: [], items: [], barrels: 0, robots: [], stats: {} };
   armed = false;
   spawnRow();
   rebuildMap();
@@ -84,7 +138,7 @@ function spawnRow() {
       ['zapH', 10], ['zapV', 10], ['zapX', L > 10 ? 4 : 0], ['scatter', 8], ['fire', 7],
       ['life', 6], ['split', 6], ['freeze', L > 6 ? 3 : 0], ['halve', L > 5 ? 4 : 0],
       ['hole', L > 7 ? 5 + Math.min(10, L / 10) : 0], ['double', L > 4 ? 5 + Math.min(10, L / 10) : 0],
-      ['portal', L >= 10 ? 5 : 0],
+      ['portal', L >= 10 && !S.items.some(it => it.kind.startsWith('portal')) ? 2 : 0],
     ];
     const kind = pickWeighted(table), c = cols[i++];
     if (kind === 'portal') spawnPortals(c);
@@ -92,6 +146,17 @@ function spawnRow() {
   }
 }
 // an entry portal in the new row, plus one or two exits in empty cells further down
+// a portal whose partners have all scrolled away is useless: it winks out
+let winks = [];
+function prunePortals() {
+  const ins = S.items.some(i => i.kind === 'portalIn'), outs = S.items.some(i => i.kind === 'portalOut');
+  if (ins === outs) return;
+  S.items = S.items.filter(it => {
+    if (it.kind !== 'portalIn' && it.kind !== 'portalOut') return true;
+    winks.push({ x: it.c + 0.5, y: it.r + 0.5, into: it.kind === 'portalIn', t: 0.7 });
+    return false;
+  });
+}
 function spawnPortals(c) {
   S.items.push({ id: S.nextId++, c, r: 0, kind: 'portalIn' });
   const free = [];
@@ -115,7 +180,7 @@ function load() {
   try {
     const d = JSON.parse(localStorage.getItem(SAVE_KEY));
     if (d && d.S && Array.isArray(d.S.blocks)) {
-      S = d.S; S.barrels = S.barrels || 0; S.robots = S.robots || [];
+      S = d.S; S.barrels = S.barrels || 0; S.robots = S.robots || []; S.stats = S.stats || {};
       for (const b of S.blocks) if (b.bomb && !b.bv) { b.bomb = Math.max(b.bomb * 2, 2); b.bv = 2; } undoSnap = d.undo || null; mode = d.over ? 'over' : 'aim';
       return true;
     }
@@ -191,6 +256,7 @@ function fixAngle(o) {
 // ---------- effects on blocks ----------
 function damage(b, amt) {
   if (!S.blocks.includes(b)) return;
+  st('damage', Math.min(amt, Math.max(0, b.hp)));
   b.hp -= amt;
   b.flash = 0.12;
   if (b.hp <= 0) destroy(b);
@@ -200,6 +266,7 @@ function destroy(b) {
   if (i < 0) return;
   S.blocks.splice(i, 1);
   cellMap.delete(b.r * COLS + b.c);
+  st('blocks'); shotBlocks++; if (b.bomb) st('bombs');
   if (b.robot) spawnRobot(b);
   if (S.blocks.length === 0 && mode === 'run' && !clearedThisTurn) boardCleared();
   burst(b.c + 0.5, b.r + 0.5, b.bomb ? '#ffb347' : colorFor(b), b.bomb ? 26 : 12);
@@ -233,6 +300,7 @@ function triggerItem(it, ball) {
       const hits = [];
       if (it.kind !== 'zapV') { beams.push({ h: true, r: it.r, t: 0.3, life: 0.3 }); for (const b of S.blocks) if (b.r === it.r) hits.push(b); }
       if (it.kind !== 'zapH') { beams.push({ h: false, c: it.c, t: 0.3, life: 0.3 }); for (const b of S.blocks) if (b.c === it.c && !hits.includes(b)) hits.push(b); }
+      st('zaps');
       for (const b of hits) { burst(b.c + 0.5, b.r + 0.5, '#9be7ff', 4); damage(b, ball.power); }
       break;
     }
@@ -272,7 +340,7 @@ function triggerItem(it, ball) {
       const dst = outs[into ? portalTurn++ % outs.length : portalBack++ % outs.length];
       burst(ball.x, ball.y, into ? '#ff9a3d' : '#5fd4ff', 6);
       ball.x = dst.c + 0.5; ball.y = dst.r + 0.5; ball.trail = [];
-      ball.inside.add(dst.id);
+      ball.inside.add(dst.id); st('portals');
       burst(ball.x, ball.y, into ? '#5fd4ff' : '#ff9a3d', 6);
       break;
     }
@@ -285,6 +353,7 @@ function removeItem(it) { const i = S.items.indexOf(it); if (i >= 0) S.items.spl
 // ---------- board clear ----------
 function boardCleared() {
   clearedThisTurn = true;
+  st('clears');
   S.barrels++;
   banner = { t: 0, life: 2.8, title: 'BOARD CLEARED!', sub: '+1 Double barrel ⇈' };
   const cols = ['#ffd54a', '#ff7ad9', '#7ef0a8', '#5fd4ff', '#ff8a3d', '#b9a8ff', '#fff'];
@@ -318,6 +387,7 @@ function explodeRocket(k) {
 // from block to block, stomping each one it lands on. It runs out after 8 stomps.
 const HOP = 0.42;
 function spawnRobot(b) {
+  st('robots');
   S.robots = S.robots || [];
   S.robots.push({ id: S.nextId++, c: b.c, r: b.r, left: 8, power: Math.max(1, Math.ceil(b.robot / 2)), cd: 0.6, born: 0 });
   flashes.push({ c: b.c - 0.2, r: b.r - 0.2, w: 1.4, h: 1.4, color: '143,211,255', t: 0.35 });
@@ -481,6 +551,7 @@ function tractor(o, h) {
 }
 function ufoDestroyed() {
   const u = S.ufo;
+  st('ufos');
   S.ufo = null; S.barrels = (S.barrels || 0) + 1;
   shake = 0.6;
   burst(u.x, u.y, '#ffffff', 30); burst(u.x, u.y, '#9dff7a', 30); burst(u.x, u.y, '#ffb347', 30);
@@ -565,6 +636,7 @@ function drawUfo(u, time) {
 function fire(dx, dy) {
   undoSnap = JSON.stringify(S, strip);
   save();
+  st('shots'); shotBlocks = 0;
   const l = Math.hypot(dx, dy);
   aimDir = [dx / l, dy / l];
   queue = S.balls; launchTimer = 0; balls = []; firstLand = null;
@@ -580,6 +652,7 @@ function fire(dx, dy) {
 
 function endTurn() {
   balls = []; queue = 0;
+  S.stats.bestShot = Math.max(S.stats.bestShot || 0, shotBlocks); shotBlocks = 0;
   S.items = S.items.filter(it => !it.used);
   S.balls += collected;
   if (firstLand != null) S.launchX = Math.max(R, Math.min(W - R, firstLand));
@@ -597,6 +670,7 @@ function endTurn() {
       if (it.kind === 'plus') S.balls++;
       return false;
     });
+    prunePortals();
     spawnRow();
   }
   S.robots = (S.robots || []).filter(rb => {
@@ -606,6 +680,7 @@ function endTurn() {
   });
   if (S.ufo && !S.ufo.leaving && --S.ufo.turns <= 0) S.ufo.leaving = true;
   maybeSpawnUfo();
+  S.stats.maxBalls = Math.max(S.stats.maxBalls || 0, S.balls);
   rebuildMap();
   mode = S.blocks.some(b => b.r >= ROWS) ? 'over' : 'aim';
   save();
@@ -617,7 +692,7 @@ function recall() { if (mode === 'run') { queue = 0; balls = []; endTurn(); } }
 
 function undo() {
   if (!undoSnap || mode === 'run') return;
-  S = JSON.parse(undoSnap); S.barrels = S.barrels || 0; undoSnap = null; mode = 'aim'; armed = false;
+  S = JSON.parse(undoSnap); S.barrels = S.barrels || 0; S.stats = S.stats || {}; undoSnap = null; mode = 'aim'; armed = false;
   rebuildMap(); save(); hide('over');
 }
 
@@ -665,7 +740,7 @@ function stepBall(o, h) {
     if (vn < 0) {
       o.vx -= 2 * vn * hit.nx; o.vy -= 2 * vn * hit.ny;
       fixAngle(o);
-      o.color = hit.b.bomb ? '#ffb347' : `hsl(${blockHue(hit.b)},90%,68%)`;
+      o.color = hit.b.bomb ? '#ffb347' : (([h, , l]) => `hsl(${h},90%,${Math.min(78, l + 22)}%)`)(blockTone(hit.b));
       damage(hit.b, o.power);
     }
   }
@@ -741,11 +816,38 @@ function resize() {
   document.documentElement.style.setProperty('--w', Math.max(320, W * scale) + 'px');
 }
 
-function blockHue(b) {
-  const t = Math.max(0, Math.min(1, b.hp / (S.level * 2)));
-  return (50 - t * 95 + 360) % 360;
+// Block colour by strength: weak blocks are deep, cool and dim; strong ones run through
+// green, gold and orange to hot pink and get brighter as they go. [t, hue, sat, light]
+const TONES = [[0, 232, 62, 34], [0.18, 200, 75, 38], [0.34, 165, 72, 40], [0.48, 112, 68, 42],
+  [0.6, 52, 92, 47], [0.72, 28, 95, 51], [0.85, -12, 92, 56], [1, -38, 100, 63]];
+function blockTone(b) {
+  const raw = b.hp / Math.max(2, S.level * 2), t = Math.max(0, Math.min(1, raw));
+  let i = 1; while (i < TONES.length - 1 && TONES[i][0] < t) i++;
+  const A = TONES[i - 1], B = TONES[i], f = (t - A[0]) / (B[0] - A[0] || 1);
+  const h = A[1] + (B[1] - A[1]) * f, sat = A[2] + (B[2] - A[2]) * f;
+  let l = A[3] + (B[3] - A[3]) * f;
+  if (raw > 1) l = Math.min(74, l + (raw - 1) * 10);   // doubled blocks glow white-hot
+  return [(h + 360) % 360, sat, l, Math.min(1.5, raw)];
 }
-function colorFor(b) { return `hsl(${blockHue(b)},75%,${b.flash > 0 ? 70 : 48}%)`; }
+function colorFor(b) { const [h, sat, l] = blockTone(b); return `hsl(${h},${sat}%,${l + (b.flash > 0 ? 18 : 0)}%)`; }
+function drawBlockBody(b, p) {
+  const [h, sat, l0, t] = blockTone(b), l = l0 + (b.flash > 0 ? 18 : 0);
+  const path = () => { ctx.beginPath(); ctx.moveTo(p[0][0], p[0][1]); for (let i = 1; i < p.length; i++) ctx.lineTo(p[i][0], p[i][1]); ctx.closePath(); };
+  const g = ctx.createLinearGradient(0, b.r, 0, b.r + 1);
+  g.addColorStop(0, `hsl(${h},${sat}%,${Math.min(85, l + 14)}%)`);
+  g.addColorStop(0.55, `hsl(${h},${sat}%,${l}%)`);
+  g.addColorStop(1, `hsl(${h},${sat}%,${Math.max(8, l - 14)}%)`);
+  ctx.save();
+  if (t > 0.6) { ctx.shadowColor = `hsl(${h},100%,60%)`; ctx.shadowBlur = (t - 0.6) * 0.5 * scale * dpr; }
+  path(); ctx.fillStyle = g; ctx.fill();
+  ctx.restore();
+  // rim, then a soft highlight along the top edge
+  path(); ctx.lineWidth = 0.045; ctx.strokeStyle = `hsl(${h},${sat}%,${Math.min(88, l + 26)}%)`; ctx.stroke();
+  if (b.shape !== 'tri') {
+    ctx.strokeStyle = 'rgba(255,255,255,0.28)'; ctx.lineWidth = 0.035;
+    ctx.beginPath(); ctx.moveTo(p[0][0] + 0.07, p[0][1] + 0.06); ctx.lineTo(p[1][0] - 0.07, p[1][1] + 0.06); ctx.stroke();
+  }
+}
 
 function draw(time) {
   const sk = shake > 0 ? shake * 0.35 * scale * dpr : 0;
@@ -777,8 +879,10 @@ function draw(time) {
     ctx.beginPath(); ctx.moveTo(p[0][0], p[0][1]); for (let i = 1; i < p.length; i++) ctx.lineTo(p[i][0], p[i][1]); ctx.closePath();
     const sq = b.squash > 0 ? Math.sin(b.squash / 0.25 * Math.PI) * 0.12 : 0;
     if (sq) { ctx.save(); ctx.translate(0, (b.r + 1) * sq); ctx.scale(1, 1 - sq); }
-    ctx.fillStyle = b.bomb ? '#3a2410' : b.robot ? '#26344a' : colorFor(b); ctx.fill();
-    ctx.lineWidth = 0.05; ctx.strokeStyle = b.bomb ? '#ffb347' : b.robot ? '#8fd3ff' : 'rgba(255,255,255,0.35)'; ctx.stroke();
+    if (b.bomb || b.robot) {
+      ctx.fillStyle = b.bomb ? '#3a2410' : '#26344a'; ctx.fill();
+      ctx.lineWidth = 0.05; ctx.strokeStyle = b.bomb ? '#ffb347' : '#8fd3ff'; ctx.stroke();
+    } else drawBlockBody(b, p);
     if (sq) ctx.restore();
     let [tx, ty] = b.shape === 'tri' ? polyCentroid(p) : [b.c + 0.5, b.r + 0.5];
     if (b.bomb) {
@@ -791,21 +895,20 @@ function draw(time) {
     const s = String(b.hp);
     if ((S.robots || []).some(rb => !rb.hop && rb.c === b.c && rb.r === b.r)) {
       text(s, b.c + 0.5, b.r + 0.8, 0.22, NUM, '#fff');   // robot standing here: number moves to the bottom
-    } else text(s, tx, ty, s.length > 3 ? 0.24 : b.shape === 'tri' ? 0.26 : 0.34, NUM, '#fff');
+    } else {
+      const sz = s.length > 3 ? 0.24 : b.shape === 'tri' ? 0.26 : 0.34;
+      text(s, tx + 0.015, ty + 0.025, sz, NUM, 'rgba(0,0,0,0.45)');
+      text(s, tx, ty, sz, NUM, '#fff');
+    }
   }
 
   // items
   for (const it of S.items) drawItem(it, time);
   if (ufoActive()) drawBeam(S.ufo, time);
-  // portal links
+  // portal links: a swaying energy stream with sparks flowing both ways
   const outs = S.items.filter(i => i.kind === 'portalOut');
-  if (outs.length) {
-    ctx.setLineDash([0.06, 0.14]); ctx.lineDashOffset = -time / 400; ctx.lineWidth = 0.025; ctx.strokeStyle = 'rgba(255,190,120,0.25)';
-    for (const a of S.items) if (a.kind === 'portalIn') for (const o of outs) {
-      ctx.beginPath(); ctx.moveTo(a.c + 0.5, a.r + 0.5); ctx.lineTo(o.c + 0.5, o.r + 0.5); ctx.stroke();
-    }
-    ctx.setLineDash([]); ctx.lineDashOffset = 0;
-  }
+  for (const a of S.items) if (a.kind === 'portalIn') for (const o of outs) drawPortalLink(a, o, time);
+  for (const w of winks) drawWink(w);
   for (const rb of S.robots || []) drawRobot(rb, time);
 
   // flashes and beams
@@ -994,6 +1097,53 @@ function drawZap(it, x, y, time, pulse) {
   if (it.kind !== 'zapH') bolt(x, y - 0.22, x, y + 0.22, 5, 0.07, 1, 0.03, rand);
 }
 
+function drawPortalLink(a, o, time) {
+  const ax = a.c + 0.5, ay = a.r + 0.5, bx = o.c + 0.5, by = o.r + 0.5;
+  const dx = bx - ax, dy = by - ay, len = Math.hypot(dx, dy) || 1, nx = -dy / len, ny = dx / len;
+  const strands = [[0.22, 700, 0], [-0.16, 1100, 2]];
+  const ptOn = (u, cx, cy) => {      // point on the quadratic curve
+    const v = 1 - u; return [v * v * ax + 2 * v * u * cx + u * u * bx, v * v * ay + 2 * v * u * cy + u * u * by];
+  };
+  const grad = ctx.createLinearGradient(ax, ay, bx, by);
+  grad.addColorStop(0, 'rgba(255,154,61,0.35)'); grad.addColorStop(1, 'rgba(95,212,255,0.35)');
+  let cx0 = 0, cy0 = 0;
+  strands.forEach(([amp, per, ph], si) => {
+    const bend = amp * len * Math.sin(time / per + ph + a.id);
+    const cx = (ax + bx) / 2 + nx * bend, cy = (ay + by) / 2 + ny * bend;
+    if (!si) { cx0 = cx; cy0 = cy; }
+    ctx.strokeStyle = grad; ctx.lineWidth = si ? 0.018 : 0.035; ctx.globalAlpha = si ? 0.6 : 1;
+    ctx.beginPath(); ctx.moveTo(ax, ay); ctx.quadraticCurveTo(cx, cy, bx, by); ctx.stroke();
+  });
+  ctx.globalAlpha = 1;
+  // sparks: orange ones head for the blue portal, blue ones head back
+  ctx.save(); ctx.shadowBlur = 0.12 * scale * dpr;
+  for (let k = 0; k < 5; k++) {
+    const u = ((time / 1500) + k / 5) % 1, fade = Math.sin(u * Math.PI);
+    let [px, py] = ptOn(u, cx0, cy0);
+    ctx.globalAlpha = fade; ctx.fillStyle = ctx.shadowColor = '#ffb46b';
+    ctx.beginPath(); ctx.arc(px, py, 0.045, 0, Math.PI * 2); ctx.fill();
+    [px, py] = ptOn(1 - ((u + 0.1) % 1), cx0, cy0);
+    ctx.fillStyle = ctx.shadowColor = '#8fe2ff';
+    ctx.beginPath(); ctx.arc(px, py, 0.04, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.restore();
+}
+function drawWink(w) {
+  const f = w.t / 0.7, col = w.into ? '255,154,61' : '95,212,255';
+  // collapses with a fast spin, then a ring of light flashes outwards
+  if (f > 0.35) {
+    const k = (f - 0.35) / 0.65;
+    ctx.save(); ctx.translate(w.x, w.y); ctx.rotate((1 - k) * 12); ctx.scale(k, k);
+    ctx.lineWidth = 0.05; ctx.strokeStyle = `rgb(${col})`;
+    ctx.beginPath(); ctx.arc(0, 0, 0.3, 0, Math.PI * 1.6); ctx.stroke();
+    ctx.restore();
+  }
+  const ring = 1 - f;
+  ctx.globalAlpha = f; ctx.lineWidth = 0.03; ctx.strokeStyle = `rgb(${col})`;
+  ctx.beginPath(); ctx.arc(w.x, w.y, 0.1 + ring * 0.6, 0, Math.PI * 2); ctx.stroke();
+  ctx.globalAlpha = 1;
+}
+
 function drawItem(it, time) {
   const x = it.c + 0.5, y = it.r + 0.5, def = ITEMS[it.kind];
   const pulse = 1 + 0.06 * Math.sin(time / 220 + it.id);
@@ -1090,6 +1240,7 @@ function updateHud() {
 }
 function showOver() {
   $('overInfo').textContent = `You reached level ${S.level}. Best: ${best}.`;
+  $('overStats').innerHTML = statsTable();
   $('overUndoBtn').style.display = undoSnap ? '' : 'none';
   show('over');
 }
@@ -1101,6 +1252,8 @@ function openMenu() {
 $('pauseBtn').onclick = openMenu;
 $('resumeBtn').onclick = () => { hide('menu'); paused = false; };
 $('helpBtn').onclick = () => show('help');
+$('statsBtn').onclick = () => { $('statsBody').innerHTML = statsTable(); show('statsOv'); };
+$('statsClose').onclick = () => hide('statsOv');
 $('helpClose').onclick = () => hide('help');
 $('newBtn').onclick = () => show('confirm');
 $('confirmNo').onclick = () => hide('confirm');
@@ -1111,7 +1264,7 @@ $('undoBtn').onclick = undo;
 $('fastBtn').onclick = () => { fast = !fast; updateHud(); };
 $('recallBtn').onclick = recall;
 $('dblBtn').onclick = () => { if (mode === 'aim' && S.barrels > 0) { armed = !armed; updateHud(); } };
-function resetRun() { abducted = []; rockets = []; balls = []; queue = 0; beams = []; parts = []; flashes = []; aim = null; banner = null; armed = false; }
+function resetRun() { winks = []; abducted = []; rockets = []; balls = []; queue = 0; beams = []; parts = []; flashes = []; aim = null; banner = null; armed = false; }
 
 document.addEventListener('visibilitychange', () => { if (document.hidden && mode === 'run') { /* simulation simply pauses */ } });
 window.addEventListener('resize', resize);
@@ -1149,6 +1302,7 @@ function frame(t) {
     while (acc >= TICK && n < 120 && mode === 'run') { tick(TICK); acc -= TICK; n++; }
     if (n >= 120) acc = 0;
   }
+  if (!paused && mode !== 'over' && S.stats) S.stats.time = (S.stats.time || 0) + dt;
   if (!paused) {
     for (const b of S.blocks) { if (b.flash > 0) b.flash -= dt; if (b.squash > 0) b.squash -= dt; }
     beams = beams.filter(b => (b.t -= dt) > 0);
@@ -1171,10 +1325,15 @@ function frame(t) {
     abducted = abducted.filter(a => {
       if ((a.t -= dt) > 0) return true;
       const u = S.ufo;   // gulp
-      if (u) { u.gulp = 0.22; u.eaten = (u.eaten || 0) + 1; burst(u.x, u.y + 0.1, '#9dff7a', 5); }
+      if (u) { u.gulp = 0.22; u.eaten = (u.eaten || 0) + 1; st('stolen'); burst(u.x, u.y + 0.1, '#9dff7a', 5); }
       return false;
     });
     if (S.ufo && S.ufo.gulp > 0) S.ufo.gulp -= dt;
+    winks = winks.filter(w => {
+      const before = w.t; w.t -= dt;
+      if (before > 0.25 && w.t <= 0.25) burst(w.x, w.y, w.into ? '#ff9a3d' : '#5fd4ff', 12);
+      return w.t > 0;
+    });
   }
   updateLifeChip();
   draw(t);

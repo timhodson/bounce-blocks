@@ -50,6 +50,14 @@
   .card .btns { display:flex; flex-direction:column; gap:10px; }
   .card .btns button { padding:12px; font-size:17px; }
   .primary { background:var(--accent); color:#1a1300; border-color:var(--accent); }
+  table.stats { width:100%; border-collapse:collapse; font-size:12.5px; margin:4px 0 6px; text-align:right; }
+  table.stats th { font-size:10px; color:var(--muted); text-transform:uppercase; letter-spacing:.04em; font-weight:700; padding:4px 3px; }
+  table.stats td { padding:3px 3px; border-top:1px solid #2a2346; font-variant-numeric:tabular-nums; }
+  table.stats td:first-child { text-align:left; color:var(--muted); }
+  table.stats td:nth-child(2) { color:var(--text); font-weight:700; }
+  table.stats tr.new td { color:var(--accent); }
+  table.stats tr.new td:nth-child(2) { font-weight:800; }
+  .statfoot { font-size:12px; margin:4px 0 14px !important; }
   .legend { text-align:left; font-size:14px; line-height:1.35; }
   .legend div { display:flex; gap:10px; align-items:flex-start; margin:8px 0; }
   .legend .ic { flex:0 0 34px; height:34px; border-radius:50%; display:flex; align-items:center; justify-content:center; font-size:18px; font-weight:800; }
@@ -81,6 +89,7 @@
     <p id="menuInfo"></p>
     <div class="btns">
       <button class="primary" id="resumeBtn">Resume</button>
+      <button id="statsBtn">Stats</button>
       <button id="helpBtn">How to play</button>
       <button id="newBtn">New game</button>
     </div>
@@ -98,10 +107,17 @@
   <div class="overlay" id="over"><div class="card">
     <h2>Game over</h2>
     <p id="overInfo"></p>
+    <div id="overStats"></div>
     <div class="btns">
       <button class="primary" id="againBtn">Play again</button>
       <button id="overUndoBtn">Undo last shot</button>
     </div>
+  </div></div>
+
+  <div class="overlay" id="statsOv"><div class="card">
+    <h2>Stats</h2>
+    <div id="statsBody"></div>
+    <div class="btns"><button class="primary" id="statsClose">Close</button></div>
   </div></div>
 
   <div class="overlay" id="help"><div class="card">
@@ -119,7 +135,7 @@
       <div><span class="ic" style="background:#173450">❄️</span><span><b>Freeze</b>: blocks don't move down after this turn.</span></div>
       <div><span class="ic" style="background:#1d3b2c">½</span><span><b>Halver</b>: halves the blocks around it.</span></div>
       <div><span class="ic" style="background:#26344a">🤖</span><span><b>Robot block</b> (from level 15): when destroyed it becomes a robot. While balls are flying it hops from block to block, stomping each one it lands on for half the block's starting value. It powers down after 8 stomps; the number beside it shows how many are left.</span></div>
-      <div><span class="ic" style="background:#3a2410;color:#ff9a3d">◎</span><span><b>Portals</b> (from level 10): they work both ways. A ball going into an orange portal comes out of a blue one, and a ball going into a blue portal comes out of an orange one, still heading the same way. When there's more than one portal on the other side, balls are shared out between them in turn. Portals stay until they scroll off.</span></div>
+      <div><span class="ic" style="background:#3a2410;color:#ff9a3d">◎</span><span><b>Portals</b> (from level 10, now and then): they work both ways. A ball going into an orange portal comes out of a blue one, and a ball going into a blue portal comes out of an orange one, still heading the same way. When there's more than one portal on the other side, balls are shared out between them in turn. If all of a portal's partners scroll off, it winks out too.</span></div>
       <div><span class="ic" style="background:#3a2a10">💣</span><span><b>Bomb block</b>: when destroyed, blasts the 8 blocks around it for three times the level it appeared on, and the ring beyond that for the level itself.</span></div>
       <h3>Avoid</h3>
       <div><span class="ic" style="background:#000;border:2px solid #9b6bff">●</span><span><b>Black hole</b>: swallows any ball that touches it, for the rest of the turn. Stays until it scrolls off.</span></div>
