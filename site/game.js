@@ -225,6 +225,24 @@ const Sound = (() => {
     s.connect(fl); fl.connect(g); g.connect(master); voices++; s.onended = () => voices--;
     s.start(t0, Math.random() * 0.5); s.stop(t0 + dur + 0.03);
   }
+  // electric crackle: filtered noise whose volume jumps in random sharp spikes, like sparks arcing
+  function crackle(dur, { vol = 0.3, f = 2500, q = 0.8, when = 0, density = 160 } = {}) {
+    const t0 = ac.currentTime + when, s = ac.createBufferSource(), hp = ac.createBiquadFilter(), bp = ac.createBiquadFilter(), g = ac.createGain();
+    s.buffer = noiseBuf; s.playbackRate.value = 0.9 + Math.random() * 0.3;
+    hp.type = 'highpass'; hp.frequency.value = 900;
+    bp.type = 'peaking'; bp.frequency.value = f; bp.Q.value = q; bp.gain.value = 10;
+    g.gain.setValueAtTime(0, t0);
+    let t = t0;
+    while (t < t0 + dur) {
+      const fade = 1 - (t - t0) / dur, v = vol * (0.25 + Math.random() * 0.75) * (0.3 + 0.7 * fade);
+      g.gain.setValueAtTime(v, t);
+      g.gain.exponentialRampToValueAtTime(0.0005, t + 0.003 + Math.random() * 0.012);
+      t += -Math.log(1 - Math.random()) / density + 0.002;
+    }
+    g.gain.setValueAtTime(0, t0 + dur + 0.01);
+    s.connect(hp); hp.connect(bp); bp.connect(g); g.connect(master); voices++; s.onended = () => voices--;
+    s.start(t0, Math.random() * 0.5); s.stop(t0 + dur + 0.03);
+  }
   const notes = (fs, step, opt) => fs.forEach((f, i) => tone(f, opt.dur || 0.14, { ...opt, when: i * step }));
   const FX = {
     hit: p => ready('hit', 28) && tone(240 + p * 700, 0.06, { type: 'triangle', vol: 0.1 }),
@@ -236,7 +254,8 @@ const Sound = (() => {
     land: () => ready('land', 90) && tone(170, 0.04, { vol: 0.035 }),
     bounce: () => ready('bounce', 60) && tone(260, 0.12, { f2: 620, vol: 0.09 }),
     ding: () => ready('ding', 40) && (tone(1320, 0.16, { vol: 0.12 }), tone(1980, 0.2, { vol: 0.06, when: 0.04 })),
-    zap: () => ready('zap', 70) && (noise(0.2, { f: 3200, q: 1.5, vol: 0.22 }), tone(2000, 0.15, { f2: 180, type: 'sawtooth', vol: 0.05 })),
+    zap: () => ready('zap', 70) && (crackle(0.32, { vol: 0.35, f: 2000 + Math.random() * 2500 }), noise(0.06, { f: 6000, type: 'highpass', vol: 0.18 }),
+      noise(0.25, { f: 4500, f2: 900, q: 2, vol: 0.08 }), tone(70, 0.12, { f2: 40, type: 'square', vol: 0.06 })),
     scatter: () => ready('scatter', 60) && tone(300, 0.14, { f2: 800, vol: 0.12, vib: 40 }),
     fire: () => ready('fire', 60) && noise(0.28, { f: 350, f2: 2200, vol: 0.14 }),
     life: () => ready('life', 60) && notes([880, 1109, 1319], 0.05, { vol: 0.08, dur: 0.12 }),
