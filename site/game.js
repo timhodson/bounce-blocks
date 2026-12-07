@@ -194,7 +194,12 @@ const Sound = (() => {
       noiseBuf = ac.createBuffer(1, ac.sampleRate, ac.sampleRate);
       const d = noiseBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
     }
-    if (ac.state === 'suspended') ac.resume();
+    // iOS reports 'interrupted' after the app was in the background; resume from anything but running
+    if (ac.state !== 'running' && !document.hidden) {
+      ac.resume().catch(() => {});
+      // a silent blip played inside the tap is what actually unlocks audio on older iOS
+      try { const b = ac.createBufferSource(); b.buffer = ac.createBuffer(1, 1, 22050); b.connect(ac.destination); b.start(0); } catch (e) {}
+    }
   }
   function ready(key, ms, important) {
     if (!on || !ac || ac.state !== 'running') return false;
@@ -305,13 +310,15 @@ const Sound = (() => {
   }
   return {
     unlock, setHum,
-    pause(hidden) { if (!ac) return; if (hidden) ac.suspend(); else if (on) ac.resume(); },
+    pause(hidden) { if (!ac) return; if (hidden) ac.suspend().catch(() => {}); else if (on) ac.resume().catch(() => {}); },
     play(name, arg) { try { if (FX[name]) FX[name](arg); } catch (e) {} },
     get on() { return on; },
     toggle() { on = !on; localStorage.setItem('bounceblocks.sound', on ? '1' : '0'); if (on) { unlock(); FX.ding(); } else setHum(false); return on; },
   };
 })();
-document.addEventListener('pointerdown', () => Sound.unlock(), { capture: true });
+// iOS only lets audio start from a finished tap (touchend/click), so listen for all of these
+for (const ev of ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown'])
+  document.addEventListener(ev, () => Sound.unlock(), { capture: true, passive: true });
 // go quiet when the app is in the background
 document.addEventListener('visibilitychange', () => { if (document.hidden) Sound.setHum(false); Sound.pause(document.hidden); });
 
