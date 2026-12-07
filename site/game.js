@@ -338,7 +338,7 @@ const Sound = (() => {
       ac.resume().catch(() => {}); const mine = ac;
       setTimeout(() => { if (ac === mine && ac.state !== 'running') stale = true; }, 300);
     },
-    play(name, arg) { try { if (FX[name]) FX[name](arg); } catch (e) {} },
+    play(name, arg) { if (!on || !ac || ac.state !== 'running') return; try { if (FX[name]) FX[name](arg); } catch (e) {} },
     get on() { return on; },
     toggle() { on = !on; localStorage.setItem('bounceblocks.sound', on ? '1' : '0'); if (on) { unlock(); FX.ding(); } else setHum(false); return on; },
   };
