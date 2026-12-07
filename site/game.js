@@ -52,7 +52,7 @@ const STAT_DEFS = [
   ['blocks', 'Blocks destroyed'], ['damage', 'Damage dealt'], ['bestShot', 'Most blocks in one shot'],
   ['clears', 'Board clears'], ['bombs', 'Bombs set off'], ['zaps', 'Lightning strikes'],
   ['portals', 'Portal trips'], ['robots', 'Robots built'], ['ufos', 'UFOs shot down'],
-  ['stolen', 'Balls stolen by UFOs'], ['time', 'Time played'],
+  ['stolen', 'Balls stolen by UFOs'], ['chains', 'Chain reactions'], ['time', 'Time played'],
 ];
 let shotBlocks = 0;
 function st(key, n = 1) { if (S && S.stats) S.stats[key] = (S.stats[key] || 0) + n; }
@@ -128,6 +128,14 @@ function spawnRow() {
     else if (L > 3 && chance(0.09)) { b.bomb = L; b.bv = 2; }
     else if (L >= 15 && chance(0.05)) { b.robot = hp; }
     S.blocks.push(b);
+  }
+  // chain set: 3 blocks (4 from level 40) to destroy in a marked order for a chain reaction
+  const fresh = S.blocks.filter(b => b.r === 0);
+  const size = L >= 40 ? 4 : 3;
+  if (L >= 12 && !S.chain && fresh.length >= size && chance(0.12)) {
+    const pick = fresh.sort(() => Math.random() - 0.5).slice(0, size), id = S.nextId++;
+    pick.forEach((b, k) => { delete b.bomb; delete b.bv; delete b.robot; b.shape = 'sq'; delete b.o; b.chain = { id, n: k + 1 }; });
+    S.chain = { id, next: 1, size };
   }
   // always one +1 ball
   S.items.push({ id: S.nextId++, c: cols[i++], r: 0, kind: 'plus' });
@@ -245,6 +253,9 @@ const Sound = (() => {
     abduct: () => ready('abduct', 50) && tone(500, 0.2, { f2: 1600, vol: 0.07 }),
     robot: () => ready(null, 0, true) && notes([300, 450, 600, 900], 0.06, { type: 'square', vol: 0.05, dur: 0.05 }),
     hop: () => ready('hop', 60) && tone(320, 0.08, { f2: 640, type: 'square', vol: 0.035 }),
+    chainStep: n => (tone(520 * Math.pow(1.26, (n || 1) - 1), 0.12, { type: 'triangle', vol: 0.2 }), tone(1040 * Math.pow(1.26, (n || 1) - 1), 0.1, { type: 'sine', vol: 0.08, when: 0.04 })),
+    chainBreak: () => (tone(300, 0.25, { f2: 120, type: 'sawtooth', vol: 0.12 }), noise(0.15, { f: 600, type: 'lowpass', vol: 0.12 })),
+    chain: () => { [523, 659, 784, 1047, 1319].forEach((f, k) => tone(f, 0.18, { type: 'square', vol: 0.09, when: k * 0.06 })); noise(0.5, { f: 3000, type: 'highpass', vol: 0.12 }); },
     stomp: () => ready('stomp', 60) && (noise(0.12, { f: 320, type: 'lowpass', vol: 0.25 }), tone(95, 0.12, { f2: 45, vol: 0.22 })),
     over: () => ready(null, 0, true) && notes([523, 392, 330, 262], 0.22, { type: 'triangle', vol: 0.13, dur: 0.3 }),
     undo: () => ready(null, 0, true) && tone(800, 0.09, { f2: 480, vol: 0.08 }),
@@ -378,6 +389,7 @@ function destroy(b) {
   cellMap.delete(b.r * COLS + b.c);
   st('blocks'); shotBlocks++; if (b.bomb) st('bombs');
   if (b.robot) spawnRobot(b);
+  if (b.chain && S.chain && b.chain.id === S.chain.id) chainStep(b);
   if (S.blocks.length === 0 && mode === 'run' && !clearedThisTurn) boardCleared();
   burst(b.c + 0.5, b.r + 0.5, b.bomb ? '#ffb347' : colorFor(b), b.bomb ? 26 : 12);
   Sound.play(b.bomb ? 'boom' : 'pop');
@@ -394,6 +406,61 @@ function destroy(b) {
       damage(n, inner ? b.bomb * 3 : b.bomb);
     }
   }
+}
+// ---------- chain sets ----------
+let chainFx = [], floats = [];
+function floatText(x, y, s, color) { floats.push({ x, y, s, color, t: 0, life: 1.1 }); }
+function chainStep(b) {
+  const ch = S.chain;
+  if (b.chain.n === ch.next) {
+    ch.next++;
+    if (ch.next > ch.size) return chainReaction(b);
+    Sound.play('chainStep', b.chain.n);
+    floatText(b.c + 0.5, b.r + 0.3, '✓ ' + b.chain.n, '#d6a8ff');
+  } else breakChain(b);
+}
+function breakChain(b) {
+  const id = S.chain.id; S.chain = null;
+  for (const x of S.blocks) if (x.chain && x.chain.id === id) { delete x.chain; burst(x.c + 0.5, x.r + 0.5, '#8a7a99', 6); }
+  Sound.play('chainBreak');
+  floatText(b.c + 0.5, b.r + 0.3, 'Chain broken', '#b9a9c9');
+}
+function chainReaction(b) {
+  S.chain = null; st('chains');
+  Sound.play('chain');
+  banner = { t: 0, life: 2.4, title: 'CHAIN REACTION!', sub: 'Lightning jumps from block to block', hue: 280 };
+  shake = 0.2;
+  burst(b.c + 0.5, b.r + 0.5, '#d29bff', 30);
+  chainFx.push({ x: b.c + 0.5, y: b.r + 0.5, left: 10 + S.level / 10 | 0, dmg: 2 * S.level, t: 0.15, last: null, arcs: [] });
+}
+// one jump: arc to the nearest live block (not the one just hit) and damage it
+function chainJump(fx) {
+  let best = null, bd = 1e9;
+  for (const o of S.blocks) {
+    if (o === fx.last) continue;
+    const d = Math.hypot(o.c + 0.5 - fx.x, o.r + 0.5 - fx.y);
+    if (d < bd) { bd = d; best = o; }
+  }
+  fx.left--;
+  if (!best) { fx.left = 0; return; }
+  const x = best.c + 0.5, y = best.r + 0.5;
+  fx.arcs.push({ x0: fx.x, y0: fx.y, x1: x, y1: y, t: 0.35, seed: Math.random() * 1e9 | 0 });
+  Sound.play('zap');
+  burst(x, y, '#d29bff', 8);
+  fx.x = x; fx.y = y; fx.last = best;
+  damage(best, fx.dmg);
+}
+function updateChainFx(dt) {
+  for (const fx of chainFx) {
+    if (fx.left > 0 && (fx.t -= dt) <= 0) { fx.t += 0.09; chainJump(fx); }
+    fx.arcs = fx.arcs.filter(a => (a.t -= dt) > 0);
+  }
+  chainFx = chainFx.filter(fx => fx.left > 0 || fx.arcs.length);
+}
+// finish any reaction still running (turn ended early, or a robot set one off between turns)
+function resolveChainFx() {
+  for (const fx of chainFx) while (fx.left > 0) chainJump(fx);
+  chainFx = [];
 }
 function areaBlocks(c, r) {
   const out = [];
@@ -769,6 +836,7 @@ function fire(dx, dy) {
 
 function endTurn() {
   balls = []; queue = 0;
+  resolveChainFx();
   S.stats.bestShot = Math.max(S.stats.bestShot || 0, shotBlocks); shotBlocks = 0;
   S.items = S.items.filter(it => !it.used);
   S.balls += collected;
@@ -797,6 +865,8 @@ function endTurn() {
   });
   if (S.ufo && !S.ufo.leaving && --S.ufo.turns <= 0) S.ufo.leaving = true;
   maybeSpawnUfo();
+  resolveChainFx();
+  if (S.chain && !S.blocks.some(b => b.chain && b.chain.id === S.chain.id)) S.chain = null;
   S.stats.maxBalls = Math.max(S.stats.maxBalls || 0, S.balls);
   rebuildMap();
   mode = S.blocks.some(b => b.r >= ROWS) ? 'over' : 'aim';
@@ -841,8 +911,9 @@ function tick(dt) {
     for (let s = 0; s < steps && !o.dead && !o.done; s++) stepBall(o, h);
   }
   balls = balls.filter(o => !o.dead && !o.done);
+  updateChainFx(dt);
   // robots get at least 3 hops each turn, even if the balls are already back
-  if (queue === 0 && balls.length === 0 && !(S.robots || []).some(rb => rb.hop || (rb.left > 0 && (rb.hops || 0) < 3))) endTurn();
+  if (queue === 0 && balls.length === 0 && chainFx.length === 0 && !(S.robots || []).some(rb => rb.hop || (rb.left > 0 && (rb.hops || 0) < 3))) endTurn();
 }
 
 function stepBall(o, h) {
@@ -1024,6 +1095,7 @@ function draw(time) {
 
   // items
   for (const it of S.items) drawItem(it, time);
+  drawChain(time);
   if (ufoActive()) drawBeam(S.ufo, time);
   // portal links: a swaying energy stream with sparks flowing both ways
   const outs = S.items.filter(i => i.kind === 'portalOut');
@@ -1032,6 +1104,7 @@ function draw(time) {
   for (const rb of S.robots || []) drawRobot(rb, time);
 
   // flashes and beams
+  drawChainFx();
   for (const f of flashes) { ctx.fillStyle = `rgba(${f.color},${f.t * 1.5})`; ctx.fillRect(f.c, f.r, f.w, f.h); }
   for (const bm of beams) {
     const f = bm.t / (bm.life || 0.3);
@@ -1135,6 +1208,50 @@ function drawLives(o) {
   ctx.lineCap = 'butt';
 }
 
+// chain set: a dashed violet thread through the blocks in order, and numbered badges; the next one pulses
+function drawChain(time) {
+  if (!S.chain) return;
+  const set = S.blocks.filter(b => b.chain && b.chain.id === S.chain.id).sort((a, b) => a.chain.n - b.chain.n);
+  if (!set.length) return;
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.shadowColor = '#c27bff'; ctx.shadowBlur = 8 * scale * dpr / 40;
+  ctx.strokeStyle = 'rgba(214,168,255,0.75)'; ctx.lineWidth = 0.05;
+  ctx.setLineDash([0.12, 0.1]); ctx.lineDashOffset = -time * 0.6;
+  ctx.beginPath();
+  set.forEach((b, k) => { const x = b.c + 0.5, y = b.r + 0.5; k ? ctx.lineTo(x, y) : ctx.moveTo(x, y); });
+  ctx.stroke();
+  ctx.setLineDash([]);
+  for (const b of set) {
+    const next = b.chain.n === S.chain.next;
+    ctx.shadowBlur = next ? 12 * scale * dpr / 40 : 4 * scale * dpr / 40;
+    ctx.strokeStyle = next ? `rgba(214,150,255,${0.7 + 0.3 * Math.sin(time * 8)})` : 'rgba(180,120,240,0.7)';
+    ctx.lineWidth = 0.05; roundRect(b.c + 0.07, b.r + 0.07, 0.86, 0.86, 0.1); ctx.stroke();
+  }
+  for (const b of set) {
+    const x = b.c + 0.2, y = b.r + 0.2, next = b.chain.n === S.chain.next;
+    const rr = next ? 0.17 + 0.025 * Math.sin(time * 8) : 0.15;
+    ctx.shadowBlur = next ? 14 * scale * dpr / 40 : 0;
+    ctx.fillStyle = next ? '#b45cff' : '#5b3a85';
+    ctx.beginPath(); ctx.arc(x, y, rr, 0, Math.PI * 2); ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = next ? '#fff' : 'rgba(255,255,255,0.6)'; ctx.lineWidth = 0.03; ctx.stroke();
+    text(String(b.chain.n), x, y, 0.2, NUM, '#fff');
+  }
+  ctx.restore();
+}
+function drawChainFx() {
+  for (const fx of chainFx) for (const a of fx.arcs) {
+    const f = a.t / 0.35, rand = seeded(a.seed + Math.floor(a.t * 30));
+    bolt(a.x0, a.y0, a.x1, a.y1, 8, 0.18, Math.min(1, f * 1.6), 0.06, rand, true, '#c27bff', '#e3c4ff');
+  }
+  for (const f of floats) {
+    const k = f.t / f.life;
+    ctx.save(); ctx.globalAlpha = Math.min(1, (1 - k) * 2);
+    text(f.s, f.x, f.y - k * 0.6, 0.26, LABEL, f.color);
+    ctx.restore();
+  }
+}
 function drawBanner() {
   const t = banner.t, life = banner.life;
   const pop = t < 0.35 ? 0.6 + 0.4 * Math.sin((t / 0.35) * Math.PI / 2) * 1.15 : 1 + 0.03 * Math.sin(t * 6);
@@ -1175,7 +1292,7 @@ function seeded(n) {
   return () => { t = (t + 0x6D2B79F5) >>> 0; let r = Math.imul(t ^ (t >>> 15), 1 | t); r ^= r + Math.imul(r ^ (r >>> 7), 61 | r); return ((r ^ (r >>> 14)) >>> 0) / 4294967296; };
 }
 // jagged electric line from (x0,y0) to (x1,y1) with a blue glow and white core; forks if asked
-function bolt(x0, y0, x1, y1, segs, amp, alpha, width, rand, forks) {
+function bolt(x0, y0, x1, y1, segs, amp, alpha, width, rand, forks, glow = '#3fb8ff', branch = '#8fdcff') {
   const dx = x1 - x0, dy = y1 - y0, len = Math.hypot(dx, dy), nx = -dy / len, ny = dx / len;
   const pts = [[x0, y0]];
   for (let i = 1; i < segs; i++) {
@@ -1186,13 +1303,13 @@ function bolt(x0, y0, x1, y1, segs, amp, alpha, width, rand, forks) {
   const path = () => { ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]); for (const q of pts) ctx.lineTo(q[0], q[1]); };
   ctx.save();
   ctx.lineJoin = 'round'; ctx.lineCap = 'round';
-  ctx.shadowColor = '#3fb8ff'; ctx.shadowBlur = width * 6 * scale * dpr;
-  ctx.globalAlpha = alpha; ctx.strokeStyle = '#3fb8ff'; ctx.lineWidth = width * 2.2; path(); ctx.stroke();
+  ctx.shadowColor = glow; ctx.shadowBlur = width * 6 * scale * dpr;
+  ctx.globalAlpha = alpha; ctx.strokeStyle = glow; ctx.lineWidth = width * 2.2; path(); ctx.stroke();
   ctx.shadowBlur = 0; ctx.strokeStyle = '#e8f9ff'; ctx.lineWidth = width * 0.8; path(); ctx.stroke();
   if (forks) {
     for (let k = 0; k < 3; k++) {
       const p0 = pts[1 + Math.floor(rand() * (pts.length - 2))], l = 0.3 + rand() * 0.5, a = Math.atan2(dy, dx) + (rand() < 0.5 ? 1 : -1) * (0.6 + rand() * 0.6);
-      ctx.strokeStyle = '#8fdcff'; ctx.lineWidth = width * 0.7; ctx.beginPath(); ctx.moveTo(p0[0], p0[1]);
+      ctx.strokeStyle = branch; ctx.lineWidth = width * 0.7; ctx.beginPath(); ctx.moveTo(p0[0], p0[1]);
       let qx = p0[0], qy = p0[1];
       for (let j = 0; j < 3; j++) { qx += Math.cos(a) * l / 3 + (rand() - 0.5) * 0.1; qy += Math.sin(a) * l / 3 + (rand() - 0.5) * 0.1; ctx.lineTo(qx, qy); }
       ctx.stroke();
@@ -1389,7 +1506,7 @@ $('dblBtn').onclick = () => { if (mode === 'aim' && S.barrels > 0) { armed = !ar
 function soundLabel() { $('soundBtn').textContent = Sound.on ? '🔊 Sound: on' : '🔇 Sound: off'; }
 $('soundBtn').onclick = () => { Sound.toggle(); soundLabel(); };
 soundLabel();
-function resetRun() { winks = []; abducted = []; rockets = []; balls = []; queue = 0; beams = []; parts = []; flashes = []; aim = null; banner = null; armed = false; }
+function resetRun() { chainFx = []; floats = []; winks = []; abducted = []; rockets = []; balls = []; queue = 0; beams = []; parts = []; flashes = []; aim = null; banner = null; armed = false; }
 
 document.addEventListener('visibilitychange', () => { if (document.hidden && mode === 'run') { /* simulation simply pauses */ } });
 window.addEventListener('resize', resize);
@@ -1431,6 +1548,7 @@ function frame(t) {
   if (!paused) {
     for (const b of S.blocks) { if (b.flash > 0) b.flash -= dt; if (b.squash > 0) b.squash -= dt; }
     beams = beams.filter(b => (b.t -= dt) > 0);
+    floats = floats.filter(f => (f.t += dt) < f.life);
     flashes = flashes.filter(f => (f.t -= dt) > 0);
     parts = parts.filter(p => {
       p.x += p.vx * dt; p.y += p.vy * dt;
