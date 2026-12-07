@@ -1439,7 +1439,10 @@ let scale = 40, dpr = 1;
 
 function resize() {
   const hud = document.getElementById('hud').offsetHeight + document.getElementById('status').offsetHeight, bar = document.getElementById('bar').offsetHeight;
-  const availW = window.innerWidth, availH = window.innerHeight - hud - bar - 12;
+  // leave out the notch / home-bar areas the page pads for, or the board spills over the bars on iPhones
+  const bs = getComputedStyle(document.body);
+  const padV = parseFloat(bs.paddingTop) + parseFloat(bs.paddingBottom), padH = parseFloat(bs.paddingLeft) + parseFloat(bs.paddingRight);
+  const availW = window.innerWidth - padH, availH = window.innerHeight - padV - hud - bar - 12;
   scale = Math.max(10, Math.min(availW / W, availH / FLOOR));
   dpr = window.devicePixelRatio || 1;
   cv.style.width = (W * scale) + 'px'; cv.style.height = (FLOOR * scale) + 'px';
