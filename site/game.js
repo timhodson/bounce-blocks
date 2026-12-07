@@ -243,7 +243,10 @@ function triggerItem(it, ball) {
       burst(cx, cy, '#ff7ad9', 6); break;
     }
     case 'fire': it.used = true; ball.power = Math.min(8, ball.power * 2); break;
-    case 'life': it.used = true; ball.lives += 2; break;
+    case 'life':
+      // each ball can take lives from a given ring once, or a straight up-and-down ball would never stop
+      if ((ball.rings ||= []).includes(it.id)) break;
+      ball.rings.push(it.id); it.used = true; ball.lives += 2; break;
     case 'split':
       if (ball.clone || balls.length > 400) break;
       it.used = true;
@@ -1027,6 +1030,23 @@ function resetRun() { abducted = []; rockets = []; balls = []; queue = 0; beams 
 document.addEventListener('visibilitychange', () => { if (document.hidden && mode === 'run') { /* simulation simply pauses */ } });
 window.addEventListener('resize', resize);
 
+// header chip: how many balls have extra lives and how many floor bounces they have between them
+let lifeShown = '';
+function updateLifeChip() {
+  let n = 0, left = 0;
+  if (mode === 'run') for (const o of balls) if (o.lives > 0) { n++; left += o.lives; }
+  const key = n + '/' + left;
+  if (key === lifeShown) return;
+  const chip = $('lifeChip');
+  if (n > 0) {
+    $('lifeBalls').textContent = n; $('lifeBallsLbl').textContent = n === 1 ? 'ball' : 'balls';
+    $('lifeLeft').textContent = left; $('lifeLeftLbl').textContent = left === 1 ? 'bounce' : 'bounces';
+    chip.classList.add('show');
+    chip.classList.add('bump'); setTimeout(() => chip.classList.remove('bump'), 150);
+  } else chip.classList.remove('show');
+  lifeShown = key;
+}
+
 // ---------- main loop ----------
 let last = performance.now();
 function frame(t) {
@@ -1064,6 +1084,7 @@ function frame(t) {
     if (mode !== 'run') updateUfo(dt);
     abducted = abducted.filter(a => (a.t -= dt) > 0);
   }
+  updateLifeChip();
   draw(t);
   requestAnimationFrame(frame);
 }

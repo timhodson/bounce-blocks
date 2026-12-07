@@ -21,7 +21,15 @@
   body { display:flex; flex-direction:column; align-items:center;
     padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
   #hud, #bar { width:100%; max-width:var(--w,480px); display:flex; align-items:center; justify-content:space-between; padding:8px 12px; }
-  #hud { font-weight:800; font-size:22px; }
+  #hud { font-weight:800; font-size:22px; gap:8px; }
+  #lifeChip { visibility:hidden; display:flex; align-items:center; gap:7px; padding:2px 8px 2px 4px; border-radius:10px;
+    background:rgba(95,212,255,0.12); border:1px solid rgba(95,212,255,0.5); color:#5fd4ff; line-height:1.05; transition:transform .15s; }
+  #lifeChip.show { visibility:visible; }
+  #lifeChip.bump { transform:scale(1.12); }
+  #lifeChip b { font-size:14px; color:#e9f8ff; }
+  #lifeChip .ltxt { white-space:nowrap; }
+  #lifeChip small { font-size:9px; font-weight:700; text-transform:uppercase; letter-spacing:.04em; }
+  .lball { width:14px; height:14px; border-radius:50%; background:#fff; box-shadow:0 0 0 3px #13102a, 0 0 0 5px #5fd4ff; margin:5px; flex:0 0 auto; }
   .stat { display:flex; align-items:center; gap:6px; }
   .stat small { font-size:12px; color:var(--muted); font-weight:600; text-transform:uppercase; letter-spacing:.05em; }
   #wrap { flex:1; width:100%; display:flex; align-items:center; justify-content:center; min-height:0; }
@@ -53,6 +61,10 @@
   <div id="hud">
     <div class="stat"><small>Level</small><span id="level">1</span></div>
     <div class="stat"><small>Best</small><span id="best">1</span></div>
+    <div id="lifeChip" aria-live="polite">
+      <span class="lball"></span>
+      <span class="ltxt"><b id="lifeBalls">0</b> <small id="lifeBallsLbl">balls</small><br><b id="lifeLeft">0</b> <small id="lifeLeftLbl">bounces</small></span>
+    </div>
     <button class="icon" id="pauseBtn" aria-label="Menu">❚❚</button>
   </div>
   <div id="wrap"><canvas id="c"></canvas></div>
