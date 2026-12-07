@@ -247,8 +247,13 @@ const Sound = (() => {
   const FX = {
     hit: p => ready('hit', 28) && tone(240 + p * 700, 0.06, { type: 'triangle', vol: 0.1 }),
     pop: () => ready('pop', 35) && (tone(520, 0.09, { f2: 1100, vol: 0.14 }), noise(0.05, { f: 3500, type: 'highpass', vol: 0.05 })),
-    boom: big => ready('boom', 60, true) && (noise(big ? 1 : 0.6, { f: 900, f2: 80, type: 'lowpass', vol: big ? 0.8 : 0.55 }),
-      tone(130, big ? 0.8 : 0.5, { f2: 35, vol: 0.5 })),
+    // explosion: a sharp crack, a roaring blast that darkens as it fades, crackling debris and a low rumble underneath
+    boom: big => ready('boom', 60, true) && (
+      noise(0.09, { f: 1800, type: 'highpass', vol: 0.55, attack: 0.001 }),
+      noise(big ? 1.3 : 0.9, { f: 6000, f2: 120, type: 'lowpass', q: 0.7, vol: big ? 0.9 : 0.7, attack: 0.002 }),
+      noise(big ? 1.6 : 1.1, { f: 260, f2: 60, type: 'lowpass', vol: 0.5, attack: 0.02 }),
+      crackle(big ? 0.9 : 0.6, { vol: 0.22, f: 1500, density: 70, when: 0.06 }),
+      tone(90, 0.25, { f2: 40, vol: 0.28 })),
     launch: () => ready(null, 0, true) && noise(0.16, { f: 1400, f2: 400, vol: 0.09 }),
     shoot: () => ready('shoot', 70) && tone(900, 0.03, { f2: 600, vol: 0.035 }),
     land: () => ready('land', 90) && tone(170, 0.04, { vol: 0.035 }),
