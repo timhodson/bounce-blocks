@@ -52,7 +52,7 @@ const STAT_DEFS = [
   ['blocks', 'Blocks destroyed'], ['damage', 'Damage dealt'], ['bestShot', 'Most blocks in one shot'],
   ['clears', 'Board clears'], ['bombs', 'Bombs set off'], ['zaps', 'Lightning strikes'],
   ['portals', 'Portal trips'], ['robots', 'Robots built'], ['ufos', 'UFOs shot down'],
-  ['stolen', 'Balls stolen by UFOs'], ['chains', 'Chain reactions'], ['time', 'Time played'],
+  ['stolen', 'Balls stolen by UFOs'], ['chains', 'Chain reactions'], ['flamingos', 'Flamingos chased off'], ['eggs', 'Eggs cracked'], ['eaten', 'Balls eaten by flamingos'], ['time', 'Time played'],
 ];
 let shotBlocks = 0;
 function st(key, n = 1) { if (S && S.stats) S.stats[key] = (S.stats[key] || 0) + n; }
@@ -98,7 +98,7 @@ function statsTable() {
 
 function newGame() {
   commitGame();
-  S = { level: 1, balls: 1, launchX: W / 2, nextId: 1, blocks: [], items: [], barrels: 0, robots: [], stats: {} };
+  S = { level: 1, balls: 1, launchX: W / 2, nextId: 1, blocks: [], items: [], barrels: 0, robots: [], stats: {}, flamingos: [], eggs: [] };
   armed = false;
   spawnRow();
   rebuildMap();
@@ -293,6 +293,12 @@ const Sound = (() => {
     chainStep: n => (tone(520 * Math.pow(1.26, (n || 1) - 1), 0.12, { type: 'triangle', vol: 0.2 }), tone(1040 * Math.pow(1.26, (n || 1) - 1), 0.1, { type: 'sine', vol: 0.08, when: 0.04 })),
     chainBreak: () => (tone(300, 0.25, { f2: 120, type: 'sawtooth', vol: 0.12 }), noise(0.15, { f: 600, type: 'lowpass', vol: 0.12 })),
     chain: () => { [523, 659, 784, 1047, 1319].forEach((f, k) => tone(f, 0.18, { type: 'square', vol: 0.09, when: k * 0.06 })); noise(0.5, { f: 3000, type: 'highpass', vol: 0.12 }); },
+    fever: () => { notes([523, 659, 784, 659, 880, 1047], 0.09, { type: 'triangle', vol: 0.12, dur: 0.12 }); tone(262, 0.6, { type: 'sine', vol: 0.08 }); },
+    squawk: () => ready('squawk', 90) && (tone(820 + Math.random() * 200, 0.13, { f2: 520, type: 'sawtooth', vol: 0.07, vib: 60 }), noise(0.08, { f: 1600, q: 3, vol: 0.05 })),
+    gulp: () => ready('gulp', 60) && (tone(320, 0.14, { f2: 110, type: 'sine', vol: 0.2 }), tone(160, 0.08, { f2: 90, type: 'triangle', vol: 0.1, when: 0.1 })),
+    crack: () => ready('crack', 40) && (noise(0.05, { f: 4000, type: 'highpass', vol: 0.2, attack: 0.001 }), noise(0.08, { f: 1800, q: 4, vol: 0.12, when: 0.03 }), tone(1320, 0.1, { vol: 0.06, when: 0.05 })),
+    flap: () => { for (let i = 0; i < 5; i++) noise(0.06, { f: 500, type: 'lowpass', vol: 0.18, when: i * 0.09 }); tone(700, 0.2, { f2: 1100, type: 'sawtooth', vol: 0.05, vib: 80 }); },
+    hatch: () => ready('hatch', 80) && notes([1568, 1760, 1568], 0.07, { vol: 0.07, dur: 0.06 }),
     stomp: () => ready('stomp', 60) && (noise(0.12, { f: 320, type: 'lowpass', vol: 0.25 }), tone(95, 0.12, { f2: 45, vol: 0.22 })),
     over: () => ready(null, 0, true) && notes([523, 392, 330, 262], 0.22, { type: 'triangle', vol: 0.13, dur: 0.3 }),
     undo: () => ready(null, 0, true) && tone(800, 0.09, { f2: 480, vol: 0.08 }),
@@ -346,7 +352,7 @@ function load() {
   try {
     const d = JSON.parse(localStorage.getItem(SAVE_KEY));
     if (d && d.S && Array.isArray(d.S.blocks)) {
-      S = d.S; S.barrels = S.barrels || 0; S.robots = S.robots || []; S.stats = S.stats || {};
+      S = d.S; S.barrels = S.barrels || 0; S.robots = S.robots || []; S.stats = S.stats || {}; S.flamingos = S.flamingos || []; S.eggs = S.eggs || [];
       for (const b of S.blocks) if (b.bomb && !b.bv) { b.bomb = Math.max(b.bomb * 2, 2); b.bv = 2; } undoSnap = d.undo || null; mode = d.over ? 'over' : 'aim';
       return true;
     }
@@ -398,7 +404,7 @@ function rebuildMap() {
 function blockAt(c, r) { return (c < 0 || c >= COLS || r < 0) ? null : cellMap.get(r * COLS + c) || null; }
 
 // find deepest block contact for a ball position
-function findHit(x, y) {
+function findHit(x, y, vy = 0) {
   const c0 = Math.floor(x), r0 = Math.floor(y);
   let best = null;
   for (let r = r0 - 1; r <= r0 + 1; r++) for (let c = c0 - 1; c <= c0 + 1; c++) {
@@ -406,6 +412,12 @@ function findHit(x, y) {
     if (!b) continue;
     const h = collide(x, y, b.poly);
     if (h && (!best || h.pen > best.pen)) { best = h; best.b = b; }
+  }
+  // fever ledges are one-way: balls pass up through them and only bounce when falling onto them
+  if (S.fever && vy > 0) for (const L of S.fever.ledges) {
+    if (y < L.y - 0.5 || y > L.y - LEDGE_T + 0.02) continue;
+    const h = collide(x, y, L.poly ||= ledgePoly(L));
+    if (h && (!best || h.pen > best.pen)) { best = h; best.b = null; }
   }
   return best;
 }
@@ -861,6 +873,292 @@ function drawUfo(u, time) {
   if (u.eaten) text(`${u.eaten} stolen`, x, y - 0.55, 0.18, LABEL, '#9dff7a');
 }
 
+// ---------- Flamingo Fever ----------
+// From level 100, and every 50 levels after, flamingos take over for 5 turns. Pink ledges appear for them
+// to strut along. A ball that hits a flamingo's head is eaten and (unless it was a bonus ball) lost for good.
+// Body hits wear it down; chase it off and it coughs up everything it ate. Their eggs hatch into more
+// flamingos after 2 turns unless a ball cracks them first (+3 balls).
+const FEVER_FROM = 100, FEVER_EVERY = 50, FEVER_TURNS = 5, LEDGE_T = 0.05, FLAM_SPEED = 0.45;
+let folding = [];   // ledges folding away after the fever
+function ledgeY(f) { return S.fever ? S.fever.ledges[f.li].y - LEDGE_T : 0; }
+function ledgePoly(L) { return [[L.c0, L.y - LEDGE_T], [L.c1 + 1, L.y - LEDGE_T], [L.c1 + 1, L.y + LEDGE_T], [L.c0, L.y + LEDGE_T]]; }
+function flamHp() { return Math.round(25 + S.level * 0.25); }
+function maybeStartFever() {
+  if (S.fever || S.level < FEVER_FROM || (S.level - FEVER_FROM) % FEVER_EVERY !== 0) return;
+  startFever();
+}
+function startFever() {
+  const ledges = [];
+  for (const y of [3, 5, 7]) { const len = 3 + rnd(2), c0 = rnd(COLS - len + 1); ledges.push({ y, c0, c1: c0 + len - 1, grow: 0 }); }
+  S.fever = { turns: FEVER_TURNS, ledges };
+  S.flamingos = []; S.eggs = [];
+  for (let i = 0; i < 3; i++) spawnFlamingo(flamHp(), null, i);
+  Sound.play('fever');
+  banner = { t: 0, life: 3, title: 'FLAMINGO FEVER!', sub: 'Head shots get eaten · hit bodies to chase them off', hue: 330 };
+}
+// a free place on a ledge: the cell above it has no block (falls back to any ledge cell)
+function freeSpot(prefer) {
+  const spots = [], any = [], roomy = [];
+  const taken = (li, c) => (S.flamingos || []).some(f => !f.leave && f.li === li && Math.abs(f.x - (c + 0.5)) < 0.9);
+  S.fever.ledges.forEach((L, li) => { for (let c = L.c0; c <= L.c1; c++) {
+    any.push([li, c]); if (!blockAt(c, L.y - 1)) { spots.push([li, c]); if (!taken(li, c)) roomy.push([li, c]); } } });
+  const list = roomy.length ? roomy : spots.length ? spots : any;
+  if (prefer) { const same = list.filter(q => q[0] === prefer.li); if (same.length) return same[rnd(same.length)]; }
+  return list[rnd(list.length)];
+}
+function spawnFlamingo(hp, from, li0) {
+  const [li, c] = freeSpot(li0 != null ? { li: li0 } : null);
+  const f = { id: S.nextId++, li, x: c + 0.5, dir: chance(0.5) ? 1 : -1, hp, maxHp: hp, ate: 0, owed: 0,
+    peck: 0, peckIn: 1 + Math.random() * 3, gulp: 0, hurt: 0 };
+  f.fly = from ? { x0: from[0], y0: from[1], t: 0 } : { x0: chance(0.5) ? -1 : W + 1, y0: -1 - Math.random(), t: 0 };
+  S.flamingos.push(f);
+  return f;
+}
+// head and body centres, in board units
+function flamParts(f) {
+  const ly = ledgeY(f), p = f.peck > 0 ? Math.sin(Math.min(1, f.peck / 0.6) * Math.PI) : 0;
+  return {
+    hx: f.x + f.dir * (0.1 + 0.25 * p), hy: ly - 0.98 + 0.72 * p,
+    bx: f.x, by: ly - 0.52,
+  };
+}
+function flamActive(f) { return !f.fly && !f.leave; }
+// ball vs flamingos, called each physics step; returns true if the ball was eaten
+function flamCollide(o) {
+  if (!S.flamingos || !S.flamingos.length) return false;
+  for (const f of S.flamingos) {
+    if (!flamActive(f)) continue;
+    const q = flamParts(f);
+    const hd = Math.hypot(o.x - q.hx, o.y - q.hy);
+    if (hd < 0.13 + R) {
+      if (!(f.chew > 0)) { eatBall(f, o); return true; }
+      // still chewing: the ball bounces off its head
+      const nx = (o.x - q.hx) / (hd || 1), ny = (o.y - q.hy) / (hd || 1), vn = o.vx * nx + o.vy * ny;
+      if (vn < 0) { o.vx -= 2 * vn * nx; o.vy -= 2 * vn * ny; fixAngle(o); }
+      continue;
+    }
+    const dx = o.x - q.bx, dy = (o.y - q.by) * 1.5, d = Math.hypot(dx, dy);
+    if (d < 0.24 + R) {
+      const nx = dx / (d || 1), ny = dy / (d || 1), vn = o.vx * nx + o.vy * ny;
+      o.x = q.bx + nx * (0.24 + R + 0.01); o.y = q.by + ny * (0.24 + R + 0.01) / 1.5;
+      if (vn < 0) {
+        o.vx -= 2 * vn * nx; o.vy -= 2 * vn * ny; fixAngle(o);
+        o.color = '#ff8fc8';
+        if (!(f.hurt > 0)) hurtFlamingo(f, o.power);   // a short flinch after each hit: about 7 hits a second at most
+      }
+    }
+  }
+  return false;
+}
+function eatBall(f, o) {
+  o.dead = true; f.ate++; f.gulp = 0.45; f.chew = 0.8; f.peck = 0;
+  if (!o.clone && !o.extra && S.balls > 1) { S.balls--; f.owed++; }
+  st('eaten'); Sound.play('gulp');
+  burst(o.x, o.y, '#ff8fc8', 4);
+}
+function hurtFlamingo(f, amt) {
+  f.hp -= amt; f.hurt = 0.14;
+  Sound.play('squawk');
+  const q = flamParts(f);
+  for (let i = 0; i < 2; i++) parts.push({ x: q.bx, y: q.by, vx: (Math.random() - 0.5) * 2, vy: -Math.random() * 1.5, t: 0.9, color: '#ffb0d6', rot: Math.random() * 6, vr: (Math.random() - 0.5) * 8, conf: true });
+  if (f.hp <= 0) chaseOff(f);
+}
+function chaseOff(f) {
+  const q = flamParts(f);
+  st('flamingos'); Sound.play('flap');
+  f.leave = { x: f.x, y: ledgeY(f), vx: f.dir * 1.5, vy: -1, t: 0 };
+  S.balls += f.owed;
+  const n = Math.min(f.ate, 200);
+  for (let i = 0; i < n && mode === 'run'; i++) {
+    const a = -Math.PI / 2 + (Math.random() - 0.5) * 2.4;
+    const o = { x: q.hx, y: q.hy, vx: Math.cos(a) * SPEED, vy: Math.sin(a) * SPEED, power: 1, lives: 0,
+      clone: true, extra: true, inside: new Set(), color: '#ff8fc8' };
+    fixAngle(o); balls.push(o);
+  }
+  burst(q.bx, q.by, '#ff8fc8', 24);
+  floatText(q.bx, q.by - 0.6, f.ate ? `+${f.ate} back` : 'Shoo!', '#ffb0d6');
+  f.ate = 0; f.owed = 0;
+  if (S.fever && !S.flamingos.some(x => !x.leave) && !S.eggs.length) endFever(true);
+}
+function crackEgg(e) {
+  S.eggs.splice(S.eggs.indexOf(e), 1);
+  collected += 3; st('eggs'); Sound.play('crack');
+  const y = S.fever ? S.fever.ledges[e.li].y - LEDGE_T - 0.13 : 0;
+  burst(e.x, y, '#fff6d8', 10); burst(e.x, y, '#ffd54a', 6);
+  floatText(e.x, y - 0.3, '+3', '#ffd54a');
+  if (S.fever && !S.flamingos.some(x => !x.leave) && !S.eggs.length) endFever(true);
+}
+function eggCollide(o) {
+  if (!S.eggs || !S.eggs.length || !S.fever) return;
+  for (const e of S.eggs) {
+    const y = S.fever.ledges[e.li].y - LEDGE_T - 0.13;
+    if (Math.hypot(o.x - e.x, (o.y - y) * 0.85) < 0.11 + R) { crackEgg(e); return; }
+  }
+}
+function endFever(won) {
+  const lost = (S.flamingos || []).reduce((a, f) => a + (f.leave ? 0 : f.owed), 0);
+  for (const f of S.flamingos) if (!f.leave) f.leave = { x: f.x, y: ledgeY(f), vx: f.dir * 1.5, vy: -1, t: 0, keep: true };
+  for (const e of S.eggs) burst(e.x, S.fever.ledges[e.li].y - 0.2, '#fff6d8', 6);
+  folding = S.fever.ledges.map(L => ({ ...L, t: 0.6 }));
+  S.eggs = []; S.fever = null;
+  if (won) {
+    S.barrels = (S.barrels || 0) + 1; S.balls += 5;
+    Sound.play('clear');
+    banner = { t: 0, life: 2.8, title: 'FLAMINGOS FLED!', sub: '+5 balls · +1 Double barrel ⇈', hue: 330 };
+  } else {
+    Sound.play('flap');
+    banner = { t: 0, life: 2.8, title: 'FEVER OVER', sub: lost ? `The flamingos flew off with ${lost} ball${lost === 1 ? '' : 's'}` : 'The flamingos flew away', hue: 330 };
+  }
+  updateHud();
+}
+// end of each turn: eggs age and hatch, flamingos get out of the way of blocks and lay eggs
+function feverTurn() {
+  rebuildMap();
+  if (!S.fever) { maybeStartFever(); return; }
+  const F = S.fever;
+  S.eggs = S.eggs.filter(e => {
+    const L = F.ledges[e.li], c = Math.floor(e.x);
+    if (blockAt(c, L.y - 1)) { burst(e.x, L.y - 0.2, '#fff6d8', 8); return false; }   // squashed by a block
+    if (++e.age < 2) return true;
+    if (S.flamingos.filter(f => !f.leave).length < 5) { const f = spawnFlamingo(Math.round(flamHp() * 0.6), [e.x, L.y - 0.2]); Sound.play('hatch'); f.fly.t = 0.5; }
+    burst(e.x, L.y - 0.2, '#fff6d8', 10);
+    return false;
+  });
+  for (const f of S.flamingos) {
+    if (f.leave) continue;
+    if (f.fly) { const [li, c] = freeSpot(); f.li = li; f.x = c + 0.5; f.fly = null; }
+    const L = F.ledges[f.li];
+    if (blockAt(Math.floor(f.x), L.y - 1)) {           // a block arrived on top of it: flap to a free spot
+      const [li, c] = freeSpot(f); const from = [f.x, L.y - 0.5];
+      f.li = li; f.x = c + 0.5; f.fly = { x0: from[0], y0: from[1], t: 0 };
+    }
+    if (S.eggs.length < 6 && chance(0.5)) {
+      const ex = Math.max(L.c0 + 0.25, Math.min(L.c1 + 0.75, f.x - f.dir * 0.25));
+      if (!blockAt(Math.floor(ex), L.y - 1) && !S.eggs.some(e => e.li === f.li && Math.abs(e.x - ex) < 0.35))
+        S.eggs.push({ id: S.nextId++, li: f.li, x: ex, age: 0 });
+    }
+  }
+  if (--F.turns <= 0) endFever(false);
+}
+function updateFlamingos(dt) {
+  if (S.fever) for (const L of S.fever.ledges) L.grow = Math.min(1, (L.grow ?? 1) + dt * 2.5);
+  folding = folding.filter(L => (L.t -= dt) > 0);
+  if (!S.flamingos || !S.flamingos.length) return;
+  for (const f of S.flamingos) {
+    f.t = (f.t || 0) + dt;
+    if (f.gulp > 0) f.gulp -= dt;
+    if (f.chew > 0) f.chew -= dt;
+    if (f.hurt > 0) f.hurt -= dt;
+    if (f.leave) {
+      const v = f.leave; v.t += dt; v.vy -= 3 * dt; v.x += v.vx * dt; v.y += v.vy * dt;
+      continue;
+    }
+    if (f.fly) { f.fly.t = Math.min(1, f.fly.t + dt / 1.1); if (f.fly.t >= 1) f.fly = null; continue; }
+    if (f.peck > 0) { f.peck -= dt; continue; }
+    if ((f.peckIn -= dt) <= 0) { f.peck = 0.6; f.peckIn = 1.5 + Math.random() * 3; continue; }
+    const L = S.fever.ledges[f.li];
+    const nx = f.x + f.dir * FLAM_SPEED * dt, ahead = Math.floor(nx + f.dir * 0.3);
+    const crowd = S.flamingos.some(g => g !== f && !g.leave && !g.fly && g.li === f.li && (g.x - f.x) * f.dir > 0 && Math.abs(g.x - f.x) < 0.75);
+    if (crowd || nx < L.c0 + 0.3 || nx > L.c1 + 0.7 || (ahead !== Math.floor(f.x) && blockAt(ahead, L.y - 1))) f.dir = -f.dir;
+    else f.x = nx;
+  }
+  S.flamingos = S.flamingos.filter(f => !f.leave || (f.leave.y > -2 && f.leave.x > -2 && f.leave.x < W + 2));
+}
+function drawLedges(time) {
+  const draw1 = (L, k) => {
+    const w = (L.c1 + 1 - L.c0) * k, x = L.c0 + (L.c1 + 1 - L.c0 - w) / 2, y = L.y - LEDGE_T;
+    const g = ctx.createLinearGradient(0, y, 0, y + LEDGE_T * 2);
+    g.addColorStop(0, '#ffc2e0'); g.addColorStop(1, '#c2457f');
+    ctx.fillStyle = g; roundRect(x, y, w, LEDGE_T * 2, 0.03); ctx.fill();
+    ctx.fillStyle = 'rgba(120,20,70,0.8)';
+    for (let c = 0.25; c < w; c += 0.5) { ctx.beginPath(); ctx.arc(x + c, L.y, 0.016, 0, Math.PI * 2); ctx.fill(); }
+  };
+  if (S.fever) for (const L of S.fever.ledges) { const k = L.grow ?? 1; draw1(L, 1 - (1 - k) * (1 - k)); }
+  for (const L of folding) draw1(L, L.t / 0.6);
+}
+function drawEgg(e, time) {
+  const L = S.fever.ledges[e.li], y = L.y - LEDGE_T - 0.13;
+  const wob = e.age >= 1 ? Math.sin(time / 70) * 0.18 * (Math.floor(time / 900) % 2) : 0;
+  ctx.save(); ctx.translate(e.x, y + 0.12); ctx.rotate(wob); ctx.translate(0, -0.12);
+  const g = ctx.createRadialGradient(-0.03, -0.05, 0.01, 0, 0, 0.14);
+  g.addColorStop(0, '#fffdf4'); g.addColorStop(1, '#f2c9d9');
+  ctx.fillStyle = g; ctx.beginPath(); ctx.ellipse(0, 0, 0.095, 0.125, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#e7a0be';
+  for (const [sx, sy] of [[-0.03, -0.04], [0.04, 0.01], [-0.01, 0.05], [0.03, -0.07]]) { ctx.beginPath(); ctx.arc(sx, sy, 0.012, 0, Math.PI * 2); ctx.fill(); }
+  if (e.age >= 1) {   // cracking: about to hatch
+    ctx.strokeStyle = '#7a3c55'; ctx.lineWidth = 0.012;
+    ctx.beginPath(); ctx.moveTo(-0.09, -0.01); ctx.lineTo(-0.04, 0.02); ctx.lineTo(0, -0.02); ctx.lineTo(0.04, 0.02); ctx.lineTo(0.09, -0.01); ctx.stroke();
+  }
+  ctx.restore();
+}
+function drawFlamingo(f, time) {
+  let x = f.x, ly = ledgeY(f), flying = false, flap = 0;
+  if (f.fly) {
+    const e = f.fly.t, k = 1 - (1 - e) * (1 - e);
+    x = f.fly.x0 + (f.x - f.fly.x0) * k; ly = f.fly.y0 + (ly - f.fly.y0) * k - Math.sin(Math.PI * e) * 0.8;
+    flying = e < 0.92; flap = Math.sin(time / 50);
+  } else if (f.leave) { x = f.leave.x; ly = f.leave.y; flying = true; flap = Math.sin(time / 45); }
+  const dir = f.leave ? Math.sign(f.leave.vx) || f.dir : f.dir;
+  const p = f.peck > 0 ? Math.sin(Math.min(1, f.peck / 0.6) * Math.PI) : 0;
+  const hurt = f.hurt > 0;
+  const pink = hurt ? '#fff' : '#ff7eb6', deep = hurt ? '#ffd0e4' : '#e0508f';
+  ctx.save(); ctx.translate(x, ly); ctx.scale(dir, 1);
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  // legs: one tucked up now and then while standing
+  const tuck = !flying && Math.floor((time + f.id * 1300) / 2600) % 3 === 0;
+  ctx.strokeStyle = '#e86a9e'; ctx.lineWidth = 0.035;
+  if (flying) {
+    ctx.beginPath(); ctx.moveTo(-0.05, -0.45); ctx.lineTo(-0.38, -0.4); ctx.stroke();
+  } else {
+    const step = Math.sin(f.t * 9) * (f.peck > 0 ? 0 : 0.06);
+    ctx.beginPath(); ctx.moveTo(0, -0.42); ctx.lineTo(step, -0.2); ctx.lineTo(0.0 + step * 0.5, 0); ctx.stroke();
+    if (tuck) { ctx.beginPath(); ctx.moveTo(0.02, -0.42); ctx.lineTo(0.12, -0.27); ctx.lineTo(0.02, -0.25); ctx.stroke(); }
+    else { ctx.beginPath(); ctx.moveTo(0.02, -0.42); ctx.lineTo(0.05 - step, -0.2); ctx.lineTo(0.06 - step * 0.5, 0); ctx.stroke(); }
+    ctx.fillStyle = '#e86a9e';
+    ctx.beginPath(); ctx.ellipse(0.03 + step * 0.5, -0.005, 0.05, 0.015, 0, 0, Math.PI * 2); ctx.fill();
+  }
+  // body and tail
+  const bg = ctx.createLinearGradient(0, -0.66, 0, -0.38);
+  bg.addColorStop(0, pink); bg.addColorStop(1, deep);
+  ctx.fillStyle = bg;
+  ctx.beginPath(); ctx.ellipse(0, -0.52, 0.24, 0.14, -0.12, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(-0.18, -0.58); ctx.lineTo(-0.34, -0.6); ctx.lineTo(-0.2, -0.46); ctx.closePath(); ctx.fill();
+  // wing: flapping while flying, folded otherwise
+  ctx.fillStyle = deep;
+  ctx.save(); ctx.translate(-0.02, -0.56); ctx.rotate(flying ? -0.4 + flap * 0.9 : 0.15);
+  ctx.beginPath(); ctx.ellipse(-0.06, flying ? -0.1 : 0, 0.15, flying ? 0.16 : 0.07, 0, 0, Math.PI * 2); ctx.fill();
+  if (flying) { ctx.fillStyle = '#2a1030'; ctx.beginPath(); ctx.ellipse(-0.15, -0.2, 0.06, 0.05, 0, 0, Math.PI * 2); ctx.fill(); }
+  ctx.restore();
+  // neck: an S-curve from the chest to the head, with a lump sliding down after a gulp
+  const hx = 0.1 + 0.25 * p, hy = -0.98 + 0.72 * p;
+  const neck = [[0.16, -0.6], [0.3 - 0.05 * p, -0.72 + 0.2 * p], [-0.05 + 0.3 * p, -0.82 + 0.4 * p], [hx - 0.02, hy + 0.06]];
+  ctx.strokeStyle = pink; ctx.lineWidth = 0.07;
+  ctx.beginPath(); ctx.moveTo(neck[0][0], neck[0][1]); ctx.bezierCurveTo(neck[1][0], neck[1][1], neck[2][0], neck[2][1], neck[3][0], neck[3][1]); ctx.stroke();
+  if (f.gulp > 0) {
+    const tt = 1 - f.gulp / 0.45, u = 1 - tt;   // lump travels from head to body
+    const bx = u * u * u * neck[3][0] + 3 * u * u * tt * neck[2][0] + 3 * u * tt * tt * neck[1][0] + tt * tt * tt * neck[0][0];
+    const by = u * u * u * neck[3][1] + 3 * u * u * tt * neck[2][1] + 3 * u * tt * tt * neck[1][1] + tt * tt * tt * neck[0][1];
+    ctx.fillStyle = pink; ctx.beginPath(); ctx.arc(bx, by, 0.065, 0, Math.PI * 2); ctx.fill();
+  }
+  // head, eye, bent beak with a dark tip
+  ctx.fillStyle = pink; ctx.beginPath(); ctx.arc(hx, hy, 0.08, 0, Math.PI * 2); ctx.fill();
+  const blink = (time + f.id * 900) % 3000 < 110;
+  ctx.fillStyle = '#2a1030';
+  if (blink) ctx.fillRect(hx + 0.005, hy - 0.025, 0.04, 0.01);
+  else { ctx.beginPath(); ctx.arc(hx + 0.025, hy - 0.02, 0.018, 0, Math.PI * 2); ctx.fill(); }
+  const open = f.gulp > 0.3 ? 0.05 : 0;
+  ctx.fillStyle = '#fff1df';
+  ctx.beginPath(); ctx.moveTo(hx + 0.06, hy - 0.03); ctx.lineTo(hx + 0.16, hy + 0.0); ctx.lineTo(hx + 0.15, hy + 0.08 + open); ctx.lineTo(hx + 0.06, hy + 0.04); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#2a1030';
+  ctx.beginPath(); ctx.moveTo(hx + 0.13, hy - 0.005); ctx.lineTo(hx + 0.16, hy + 0.0); ctx.lineTo(hx + 0.15, hy + 0.08 + open); ctx.lineTo(hx + 0.12, hy + 0.06); ctx.closePath(); ctx.fill();
+  ctx.restore();
+  if (!f.leave && !f.fly) {
+    const q = flamParts(f);
+    text(String(Math.max(0, f.hp)), q.bx - dir * 0.05, q.by + 0.01, 0.17, NUM, '#fff');
+    if (f.ate) text(`${f.ate} eaten`, x, ly - 1.12, 0.15, LABEL, '#ffb0d6');
+  }
+}
+
 // ---------- turn flow ----------
 function fire(dx, dy) {
   undoSnap = JSON.stringify(S, strip);
@@ -909,7 +1207,8 @@ function endTurn() {
     return rb.r < ROWS && rb.left > 0;
   });
   if (S.ufo && !S.ufo.leaving && --S.ufo.turns <= 0) S.ufo.leaving = true;
-  maybeSpawnUfo();
+  if (!S.fever) maybeSpawnUfo();   // one hazard at a time
+  feverTurn();
   resolveChainFx();
   if (S.chain && !S.blocks.some(b => b.chain && b.chain.id === S.chain.id)) S.chain = null;
   S.stats.maxBalls = Math.max(S.stats.maxBalls || 0, S.balls);
@@ -925,7 +1224,7 @@ function recall() { if (mode === 'run') { queue = 0; balls = []; endTurn(); } }
 function undo() {
   if (!undoSnap || mode === 'run') return;
   Sound.play('undo');
-  S = JSON.parse(undoSnap); S.barrels = S.barrels || 0; S.stats = S.stats || {}; undoSnap = null; mode = 'aim'; armed = false;
+  S = JSON.parse(undoSnap); S.barrels = S.barrels || 0; S.stats = S.stats || {}; S.flamingos = S.flamingos || []; S.eggs = S.eggs || []; undoSnap = null; mode = 'aim'; armed = false;
   rebuildMap(); save(); hide('over');
 }
 
@@ -968,18 +1267,21 @@ function stepBall(o, h) {
   if (o.y < R) { o.y = R; o.vy = Math.abs(o.vy); }
   if (tractor(o, h)) return;
   for (let k = 0; k < 2; k++) {
-    const hit = findHit(o.x, o.y);
+    const hit = findHit(o.x, o.y, o.vy);
     if (!hit) break;
     o.x += hit.nx * hit.pen; o.y += hit.ny * hit.pen;
     const vn = o.vx * hit.nx + o.vy * hit.ny;
     if (vn < 0) {
       o.vx -= 2 * vn * hit.nx; o.vy -= 2 * vn * hit.ny;
       fixAngle(o);
+      if (!hit.b) { Sound.play('hit', 0.9); continue; }   // a fever ledge: just bounce
       o.color = hit.b.bomb ? '#ffb347' : (([h, , l]) => `hsl(${h},90%,${Math.min(78, l + 22)}%)`)(blockTone(hit.b));
       Sound.play('hit', 1 - Math.min(1, hit.b.hp / Math.max(2, S.level * 2)));
       damage(hit.b, o.power);
     }
   }
+  if (flamCollide(o)) return;
+  eggCollide(o);
   if (o.y >= FLOOR - R && o.vy > 0) {
     if (o.lives > 0) { Sound.play('bounce'); o.lives--; o.y = FLOOR - R; o.vy = -Math.abs(o.vy); burst(o.x, FLOOR, '#5fd4ff', 10); flashes.push({ c: o.x - 0.5, r: FLOOR - 0.12, w: 1, h: 0.12, color: '95,212,255', t: 0.3 }); }
     else { Sound.play('land'); o.done = true; if (!o.clone && !o.extra && firstLand == null) firstLand = o.x; return; }
@@ -1014,7 +1316,7 @@ function tracePath(dx, dy) {
     if (o.x < R) { o.x = R; o.vx = Math.abs(o.vx); b = true; }
     if (o.x > W - R) { o.x = W - R; o.vx = -Math.abs(o.vx); b = true; }
     if (o.y < R) { o.y = R; o.vy = Math.abs(o.vy); b = true; }
-    const hit = findHit(o.x, o.y);
+    const hit = findHit(o.x, o.y, o.vy);
     if (hit) {
       o.x += hit.nx * hit.pen; o.y += hit.ny * hit.pen;
       const vn = o.vx * hit.nx + o.vy * hit.ny;
@@ -1043,7 +1345,7 @@ const cv = document.getElementById('c'), ctx = cv.getContext('2d');
 let scale = 40, dpr = 1;
 
 function resize() {
-  const hud = document.getElementById('hud').offsetHeight, bar = document.getElementById('bar').offsetHeight;
+  const hud = document.getElementById('hud').offsetHeight + document.getElementById('status').offsetHeight, bar = document.getElementById('bar').offsetHeight;
   const availW = window.innerWidth, availH = window.innerHeight - hud - bar - 12;
   scale = Math.max(10, Math.min(availW / W, availH / FLOOR));
   dpr = window.devicePixelRatio || 1;
@@ -1147,6 +1449,9 @@ function draw(time) {
   for (const a of S.items) if (a.kind === 'portalIn') for (const o of outs) drawPortalLink(a, o, time);
   for (const w of winks) drawWink(w);
   for (const rb of S.robots || []) drawRobot(rb, time);
+  drawLedges(time);
+  if (S.fever) for (const e of S.eggs || []) drawEgg(e, time);
+  for (const f of S.flamingos || []) drawFlamingo(f, time);
 
   // flashes and beams
   drawChainFx();
@@ -1513,11 +1818,7 @@ function updateHud() {
   $('fastBtn').style.background = fast ? '#ffd54a' : '';
   $('fastBtn').style.color = fast ? '#1a1300' : '';
   $('fastBtn').textContent = speedMult > 1.05 && mode === 'run' ? speedMult.toFixed(1).replace('.0', '') + '×' : '»';
-  const n = S.barrels || 0, dbl = $('dblBtn');
-  dbl.style.display = mode === 'aim' && n > 0 ? '' : 'none';
-  dbl.textContent = '⇈' + n;
-  dbl.style.background = armed ? '#ffd54a' : '';
-  dbl.style.color = armed ? '#1a1300' : '';
+  updateStatus();
   $('hint').textContent = mode === 'run' ? (doubleShot ? 'Double barrel!' : '') : mode === 'over' ? 'Game over'
     : armed ? 'Double barrel ready: aim and fire' : 'Drag to aim, let go to fire';
 }
@@ -1551,13 +1852,29 @@ $('dblBtn').onclick = () => { if (mode === 'aim' && S.barrels > 0) { armed = !ar
 function soundLabel() { $('soundBtn').textContent = Sound.on ? '🔊 Sound: on' : '🔇 Sound: off'; }
 $('soundBtn').onclick = () => { Sound.toggle(); soundLabel(); };
 soundLabel();
-function resetRun() { chainFx = []; floats = []; winks = []; abducted = []; rockets = []; balls = []; queue = 0; beams = []; parts = []; flashes = []; aim = null; banner = null; armed = false; }
+function resetRun() { folding = []; chainFx = []; floats = []; winks = []; abducted = []; rockets = []; balls = []; queue = 0; beams = []; parts = []; flashes = []; aim = null; banner = null; armed = false; }
 
 document.addEventListener('visibilitychange', () => { if (document.hidden && mode === 'run') { /* simulation simply pauses */ } });
 window.addEventListener('resize', resize);
 
 // header chip: how many balls have extra lives and how many floor bounces they have between them
 let lifeShown = '';
+// status bar: stored power-ups and anything currently on the board that runs for a number of turns
+let statusShown = '';
+function updateStatus() {
+  if (!S) return;
+  const n = S.barrels || 0, chips = [];
+  if (S.fever) chips.push(['fever', '🦩', S.fever.turns, S.fever.turns === 1 ? 'turn' : 'turns']);
+  if (S.ufo && !S.ufo.leaving) chips.push(['ufo', '🛸', S.ufo.turns, S.ufo.turns === 1 ? 'turn' : 'turns']);
+  if (S.chain) chips.push(['chain', '⛓', `${S.chain.next - 1}/${S.chain.size}`, 'chain']);
+  const cls = n === 0 ? 'empty' : armed ? 'armed' : mode === 'aim' ? 'ready' : '';
+  const key = n + cls + JSON.stringify(chips);
+  if (key === statusShown) return;
+  statusShown = key;
+  $('dblN').textContent = n;
+  $('dblBtn').className = 'chip ' + cls;
+  $('chips').innerHTML = chips.map(([k, ic, v, l]) => `<span class="chip ${k}"><span class="ci">${ic}</span><span><b>${v}</b> <small>${l}</small></span></span>`).join('');
+}
 function updateLifeChip() {
   let n = 0, left = 0;
   if (mode === 'run') for (const o of balls) if (o.lives > 0) { n++; left += o.lives; }
@@ -1617,6 +1934,7 @@ function frame(t) {
       return false;
     });
     if (S.ufo && S.ufo.gulp > 0) S.ufo.gulp -= dt;
+    updateFlamingos(dt);
     winks = winks.filter(w => {
       const before = w.t; w.t -= dt;
       if (before > 0.25 && w.t <= 0.25) burst(w.x, w.y, w.into ? '#ff9a3d' : '#5fd4ff', 12);
@@ -1624,12 +1942,15 @@ function frame(t) {
     });
   }
   Sound.setHum(!paused && mode === 'run' && ufoActive());
+  updateStatus();
   updateLifeChip();
   draw(t);
   requestAnimationFrame(frame);
 }
 
 if (!load()) newGame();
+// testing: add ?fever to the address to start Flamingo Fever straight away
+if (/[?&]fever\b/.test(location.search) && !S.fever && mode === 'aim') { rebuildMap(); startFever(); save(); }
 rebuildMap();
 resize();
 updateHud();
