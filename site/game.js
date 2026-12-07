@@ -898,7 +898,7 @@ let rocketShot = false, missileShot = false, launchIdx = 0;
 function maybeReveal(b) {
   if (S.level < 8 || S.items.some(it => it.c === b.c && it.r === b.r)) return;
   const x = Math.random();
-  const kind = x < 0.03 ? 'rocketPU' : (S.level >= 15 && x < 0.05) ? 'missilePU' : null;
+  const kind = x < 0.01 ? 'rocketPU' : (S.level >= 15 && x < 0.017) ? 'missilePU' : null;   // 1% rocket, 0.7% missile
   if (!kind) return;
   S.items.push({ id: S.nextId++, c: b.c, r: b.r, kind, born: 0 });
   Sound.play('reveal');
