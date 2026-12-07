@@ -29,6 +29,9 @@ const ITEMS = {
   portalIn:  { good: true, tint: '#ff9a3d' },
   portalOut: { good: true, tint: '#5fd4ff' },
   double:  { good: false, tint: '#ff4a6a', text: '×2', bg: '#5a1020', fg: '#ff8a9a' },
+  // power-ups hidden inside blocks: collect one and it lasts for your next 3 shots
+  rocketPU:  { good: true, icon: '🚀', bg: '#4a2410', pickup: true },
+  missilePU: { good: true, icon: '🎯', bg: '#3a1420', pickup: true },
 };
 
 // ---------- state ----------
@@ -52,7 +55,7 @@ const STAT_DEFS = [
   ['blocks', 'Blocks destroyed'], ['damage', 'Damage dealt'], ['bestShot', 'Most blocks in one shot'],
   ['clears', 'Board clears'], ['bombs', 'Bombs set off'], ['zaps', 'Lightning strikes'],
   ['portals', 'Portal trips'], ['robots', 'Robots built'], ['ufos', 'UFOs shot down'],
-  ['stolen', 'Balls stolen by UFOs'], ['chains', 'Chain reactions'], ['flamingos', 'Flamingos chased off'], ['eggs', 'Eggs cracked'], ['eaten', 'Balls eaten by flamingos'], ['time', 'Time played'],
+  ['stolen', 'Balls stolen by UFOs'], ['chains', 'Chain reactions'], ['flamingos', 'Flamingos chased off'], ['eggs', 'Eggs cracked'], ['eaten', 'Balls eaten by flamingos'], ['rockets', 'Rocket balls fired'], ['missiles', 'Missiles fired'], ['time', 'Time played'],
 ];
 let shotBlocks = 0;
 function st(key, n = 1) { if (S && S.stats) S.stats[key] = (S.stats[key] || 0) + n; }
@@ -98,7 +101,7 @@ function statsTable() {
 
 function newGame() {
   commitGame();
-  S = { level: 1, balls: 1, launchX: W / 2, nextId: 1, blocks: [], items: [], barrels: 0, robots: [], stats: {}, flamingos: [], eggs: [] };
+  S = { level: 1, balls: 1, launchX: W / 2, nextId: 1, blocks: [], items: [], barrels: 0, robots: [], stats: {}, flamingos: [], eggs: [], power: { rocket: 0, missile: 0 } };
   armed = false;
   spawnRow();
   rebuildMap();
@@ -299,6 +302,10 @@ const Sound = (() => {
     crack: () => ready('crack', 40) && (noise(0.05, { f: 4000, type: 'highpass', vol: 0.2, attack: 0.001 }), noise(0.08, { f: 1800, q: 4, vol: 0.12, when: 0.03 }), tone(1320, 0.1, { vol: 0.06, when: 0.05 })),
     flap: () => { for (let i = 0; i < 5; i++) noise(0.06, { f: 500, type: 'lowpass', vol: 0.18, when: i * 0.09 }); tone(700, 0.2, { f2: 1100, type: 'sawtooth', vol: 0.05, vib: 80 }); },
     hatch: () => ready('hatch', 80) && notes([1568, 1760, 1568], 0.07, { vol: 0.07, dur: 0.06 }),
+    reveal: () => ready('reveal', 100) && notes([988, 1319, 1976], 0.05, { type: 'triangle', vol: 0.1, dur: 0.1 }),
+    pickup: () => { notes([784, 988, 1175, 1568], 0.06, { type: 'square', vol: 0.07, dur: 0.1 }); },
+    rocket: () => ready('rocket', 50) && noise(0.35, { f: 600, f2: 2500, q: 1.2, vol: 0.12 }),
+    missile: () => ready('missile', 40, true) && (noise(0.08, { f: 2000, type: 'highpass', vol: 0.3, attack: 0.001 }), noise(0.5, { f: 3000, f2: 150, type: 'lowpass', vol: 0.45 }), tone(110, 0.25, { f2: 45, vol: 0.2 })),
     stomp: () => ready('stomp', 60) && (noise(0.12, { f: 320, type: 'lowpass', vol: 0.25 }), tone(95, 0.12, { f2: 45, vol: 0.22 })),
     over: () => ready(null, 0, true) && notes([523, 392, 330, 262], 0.22, { type: 'triangle', vol: 0.13, dur: 0.3 }),
     undo: () => ready(null, 0, true) && tone(800, 0.09, { f2: 480, vol: 0.08 }),
@@ -352,7 +359,7 @@ function load() {
   try {
     const d = JSON.parse(localStorage.getItem(SAVE_KEY));
     if (d && d.S && Array.isArray(d.S.blocks)) {
-      S = d.S; S.barrels = S.barrels || 0; S.robots = S.robots || []; S.stats = S.stats || {}; S.flamingos = S.flamingos || []; S.eggs = S.eggs || [];
+      S = d.S; S.barrels = S.barrels || 0; S.robots = S.robots || []; S.stats = S.stats || {}; S.flamingos = S.flamingos || []; S.eggs = S.eggs || []; S.power = S.power || { rocket: 0, missile: 0 };
       for (const b of S.blocks) if (b.bomb && !b.bv) { b.bomb = Math.max(b.bomb * 2, 2); b.bv = 2; } undoSnap = d.undo || null; mode = d.over ? 'over' : 'aim';
       return true;
     }
@@ -424,6 +431,7 @@ function findHit(x, y, vy = 0) {
 
 function fixAngle(o) {
   // keep balls from travelling almost flat forever
+  if (o.missile) return;
   const min = 0.12 * SPEED;
   if (Math.abs(o.vy) < min) {
     o.vy = o.vy <= 0 ? -min : min;
@@ -450,6 +458,7 @@ function destroy(b) {
   if (S.blocks.length === 0 && mode === 'run' && !clearedThisTurn) boardCleared();
   burst(b.c + 0.5, b.r + 0.5, b.bomb ? '#ffb347' : colorFor(b), b.bomb ? 26 : 12);
   Sound.play(b.bomb ? 'boom' : 'pop');
+  maybeReveal(b);
   if (b.bomb) {
     // two-ring blast: the 8 neighbours take 3x the bomb's level, the ring beyond takes 1x
     flashes.push({ c: b.c - 2, r: b.r - 2, w: 5, h: 5, color: '255,120,40', t: 0.25 });
@@ -526,11 +535,18 @@ function areaBlocks(c, r) {
 }
 
 function triggerItem(it, ball) {
-  Sound.play({ plus: 'ding', zapH: 'zap', zapV: 'zap', zapX: 'zap', portalIn: 'warp', portalOut: 'warp' }[it.kind] || it.kind);
+  Sound.play({ plus: 'ding', zapH: 'zap', zapV: 'zap', zapX: 'zap', portalIn: 'warp', portalOut: 'warp', rocketPU: 'pickup', missilePU: 'pickup' }[it.kind] || it.kind);
   const cx = it.c + 0.5, cy = it.r + 0.5;
   switch (it.kind) {
     case 'plus':
       collected++; removeItem(it); burst(cx, cy, '#7ef0a8', 8); break;
+    case 'rocketPU': case 'missilePU': {
+      const k = it.kind === 'rocketPU' ? 'rocket' : 'missile';
+      S.power[k] = (S.power[k] || 0) + PU_SHOTS; removeItem(it);
+      burst(cx, cy, '#ffd54a', 16);
+      floatText(cx, cy - 0.3, k === 'rocket' ? `🚀 1 in ${ROCKET_EVERY} · ${PU_SHOTS} shots` : `🎯 1 in ${MISSILE_EVERY} · ${PU_SHOTS} shots`, '#ffd54a');
+      updateHud(); break;
+    }
     case 'zapH': case 'zapV': case 'zapX': {
       it.used = true;
       const hits = [];
@@ -873,6 +889,57 @@ function drawUfo(u, time) {
   if (u.eaten) text(`${u.eaten} stolen`, x, y - 0.55, 0.18, LABEL, '#9dff7a');
 }
 
+// ---------- power-ups: rocket balls and guided missiles ----------
+// Now and then a destroyed block reveals a power-up. A ball that touches it collects it, and it
+// lasts for your next 3 shots: 1 ball in 20 is a rocket (big damage), 1 in 30 a guided missile
+// that homes in on a block and explodes, wherever you aimed.
+const ROCKET_EVERY = 20, MISSILE_EVERY = 30, PU_SHOTS = 3;
+let rocketShot = false, missileShot = false, launchIdx = 0;
+function maybeReveal(b) {
+  if (S.level < 8 || S.items.some(it => it.c === b.c && it.r === b.r)) return;
+  const x = Math.random();
+  const kind = x < 0.03 ? 'rocketPU' : (S.level >= 15 && x < 0.05) ? 'missilePU' : null;
+  if (!kind) return;
+  S.items.push({ id: S.nextId++, c: b.c, r: b.r, kind, born: 0 });
+  Sound.play('reveal');
+  burst(b.c + 0.5, b.r + 0.5, '#ffd54a', 10);
+}
+function rocketPower() { return Math.max(4, Math.ceil(S.level / 4)); }
+// which balls in the stream are special: every Nth, and with a short stream the last one or two
+function streamKind(i, total) {
+  if (missileShot && (i % MISSILE_EVERY === MISSILE_EVERY - 1 || (total < MISSILE_EVERY && i === total - 1))) return 'missile';
+  if (rocketShot && (i % ROCKET_EVERY === ROCKET_EVERY - 1 || (total < ROCKET_EVERY && i === Math.max(0, total - (missileShot ? 2 : 1))))) return 'rocket';
+  return null;
+}
+// the missile goes for the most dangerous block: the lowest one, nearest the launcher
+function missileTarget(o) {
+  let best = null, bs = -Infinity;
+  for (const b of S.blocks) { const sc = b.r * 10 - Math.abs(b.c + 0.5 - o.x); if (sc > bs) { bs = sc; best = b; } }
+  return best;
+}
+function steerMissile(o, h) {
+  if (!o.target || !S.blocks.includes(o.target)) o.target = missileTarget(o);
+  const t = o.target;
+  if (!t) { o.missile = false; o.rocket = true; o.power = rocketPower(); fixAngle(o); return; }   // nothing left to chase
+  o.age = (o.age || 0) + h;
+  const want = Math.atan2(t.r + 0.5 - o.y, t.c + 0.5 - o.x), cur = Math.atan2(o.vy, o.vx);
+  let d = want - cur; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI;
+  const rate = 7 + o.age * 8, turn = Math.max(-rate * h, Math.min(rate * h, d)), a = cur + turn, sp = SPEED * 0.75;
+  o.vx = Math.cos(a) * sp; o.vy = Math.sin(a) * sp;
+  if (Math.random() < 0.08) parts.push({ x: o.x - o.vx * 0.02, y: o.y - o.vy * 0.02, vx: (Math.random() - 0.5) * 0.4, vy: (Math.random() - 0.5) * 0.4, t: 0.5, color: 'rgba(210,210,225,0.6)' });
+}
+function missileBlast(o, b) {
+  o.dead = true;
+  Sound.play('missile');
+  shake = Math.max(shake, 0.18);
+  const L = S.level;
+  flashes.push({ c: b.c - 1, r: b.r - 1, w: 3, h: 3, color: '255,90,90', t: 0.3 });
+  burst(b.c + 0.5, b.r + 0.5, '#ff5a5a', 22); burst(b.c + 0.5, b.r + 0.5, '#fff', 10);
+  const hits = [];
+  for (let r = b.r - 1; r <= b.r + 1; r++) for (let c = b.c - 1; c <= b.c + 1; c++) { const n = blockAt(c, r); if (n) hits.push(n); }
+  for (const n of hits) damage(n, n === b ? L * 3 : L);
+}
+
 // ---------- Flamingo Fever ----------
 // From level 100, and every 50 levels after, flamingos take over for 5 turns. Pink ledges appear for them
 // to strut along. A ball that hits a flamingo's head is eaten and (unless it was a bonus ball) lost for good.
@@ -929,6 +996,9 @@ function flamCollide(o) {
   for (const f of S.flamingos) {
     if (!flamActive(f)) continue;
     const q = flamParts(f);
+    if (o.missile && (Math.hypot(o.x - q.hx, o.y - q.hy) < 0.13 + R || Math.hypot(o.x - q.bx, (o.y - q.by) * 1.5) < 0.24 + R)) {
+      o.dead = true; Sound.play('missile'); burst(o.x, o.y, '#ff5a5a', 20); hurtFlamingo(f, 10); return true;
+    }
     const hd = Math.hypot(o.x - q.hx, o.y - q.hy);
     if (hd < 0.13 + R) {
       if (!(f.chew > 0)) { eatBall(f, o); return true; }
@@ -1169,6 +1239,10 @@ function fire(dx, dy) {
   queue = S.balls; launchTimer = 0; balls = []; firstLand = null;
   runTime = 0; realTime = 0; acc = 0; collected = 0; freezeNext = false; clearedThisTurn = false;
   for (const rb of S.robots || []) rb.hops = 0;
+  S.power ||= { rocket: 0, missile: 0 };
+  rocketShot = S.power.rocket > 0; if (rocketShot) S.power.rocket--;
+  missileShot = S.power.missile > 0; if (missileShot) S.power.missile--;
+  launchIdx = 0;
   doubleShot = armed && S.barrels > 0;
   if (doubleShot) S.barrels--;
   armed = false;
@@ -1224,7 +1298,7 @@ function recall() { if (mode === 'run') { queue = 0; balls = []; endTurn(); } }
 function undo() {
   if (!undoSnap || mode === 'run') return;
   Sound.play('undo');
-  S = JSON.parse(undoSnap); S.barrels = S.barrels || 0; S.stats = S.stats || {}; S.flamingos = S.flamingos || []; S.eggs = S.eggs || []; undoSnap = null; mode = 'aim'; armed = false;
+  S = JSON.parse(undoSnap); S.barrels = S.barrels || 0; S.stats = S.stats || {}; S.flamingos = S.flamingos || []; S.eggs = S.eggs || []; S.power = S.power || { rocket: 0, missile: 0 }; undoSnap = null; mode = 'aim'; armed = false;
   rebuildMap(); save(); hide('over');
 }
 
@@ -1238,6 +1312,7 @@ function tick(dt) {
     if (launchTimer <= 0) {
       launchTimer += LAUNCH_GAP; queue--;
       const off = doubleShot ? 0.17 : 0;
+      const special = streamKind(launchIdx++, S.balls);
       for (const side of doubleShot ? [-1, 1] : [0]) {
         const x = Math.max(R, Math.min(W - R, S.launchX - aimDir[1] * off * side));
         const y = FLOOR - R + aimDir[0] * off * side * 0.3;
@@ -1245,6 +1320,11 @@ function tick(dt) {
         balls.push({ x, y: Math.min(FLOOR - R, y), vx: aimDir[0] * SPEED, vy: aimDir[1] * SPEED,
           power: 1, lives: 0, clone: false, extra: side === 1, inside: new Set(),
           color: doubleShot ? '#ffd54a' : undefined });
+        const nb = balls[balls.length - 1];
+        if (special && side !== 1) {
+          if (special === 'rocket') { nb.rocket = true; nb.power = rocketPower(); nb.color = '#ff7a3d'; st('rockets'); Sound.play('rocket'); }
+          else { nb.missile = true; nb.color = '#e8e8f0'; st('missiles'); Sound.play('rocket'); }
+        }
       }
     }
   }
@@ -1261,11 +1341,12 @@ function tick(dt) {
 }
 
 function stepBall(o, h) {
+  if (o.missile) steerMissile(o, h);
   o.x += o.vx * h; o.y += o.vy * h;
   if (o.x < R) { o.x = R; o.vx = Math.abs(o.vx); }
   if (o.x > W - R) { o.x = W - R; o.vx = -Math.abs(o.vx); }
   if (o.y < R) { o.y = R; o.vy = Math.abs(o.vy); }
-  if (tractor(o, h)) return;
+  if (!o.missile && tractor(o, h)) return;
   for (let k = 0; k < 2; k++) {
     const hit = findHit(o.x, o.y, o.vy);
     if (!hit) break;
@@ -1275,6 +1356,8 @@ function stepBall(o, h) {
       o.vx -= 2 * vn * hit.nx; o.vy -= 2 * vn * hit.ny;
       fixAngle(o);
       if (!hit.b) { Sound.play('hit', 0.9); continue; }   // a fever ledge: just bounce
+      if (o.missile) { missileBlast(o, hit.b); return; }
+      if (o.rocket) burst(o.x, o.y, '#ffb347', 5);
       o.color = hit.b.bomb ? '#ffb347' : (([h, , l]) => `hsl(${h},90%,${Math.min(78, l + 22)}%)`)(blockTone(hit.b));
       Sound.play('hit', 1 - Math.min(1, hit.b.hp / Math.max(2, S.level * 2)));
       damage(hit.b, o.power);
@@ -1482,7 +1565,7 @@ function draw(time) {
 
   // balls
   for (const o of balls) {
-    if (o.power > 1) {
+    if (o.power > 1 && !o.rocket) {
       ctx.beginPath(); ctx.arc(o.x, o.y, R * 1.7, 0, Math.PI * 2);
       ctx.fillStyle = 'rgba(255,120,40,0.45)'; ctx.fill();
     }
@@ -1493,6 +1576,7 @@ function draw(time) {
       ctx.beginPath(); ctx.arc(o.trail[i], o.trail[i + 1], R * (0.5 + 0.5 * f), 0, Math.PI * 2); ctx.fill();
     }
     ctx.globalAlpha = 1;
+    if (o.rocket || o.missile) { drawRocket(o, time); continue; }
     ctx.beginPath(); ctx.arc(o.x, o.y, R, 0, Math.PI * 2); ctx.fillStyle = col; ctx.fill();
     if (o.lives > 0) drawLives(o);
   }
@@ -1541,6 +1625,23 @@ function draw(time) {
   if (banner) drawBanner();
 }
 
+// rocket balls: a red rocket with a flickering flame; missiles: a grey body, red nose and fins
+function drawRocket(o, time) {
+  const a = Math.atan2(o.vy, o.vx), m = o.missile;
+  ctx.save(); ctx.translate(o.x, o.y); ctx.rotate(a); ctx.scale(1.6, 1.6);
+  const fl = 0.16 + 0.08 * Math.sin(time / 25 + o.x * 9);
+  const g = ctx.createLinearGradient(-0.12 - fl, 0, -0.1, 0);
+  g.addColorStop(0, 'rgba(255,80,20,0)'); g.addColorStop(0.5, '#ff7a1a'); g.addColorStop(1, '#fff2a8');
+  ctx.fillStyle = g; ctx.beginPath(); ctx.moveTo(-0.1, -0.06); ctx.lineTo(-0.12 - fl, 0); ctx.lineTo(-0.1, 0.06); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = m ? '#c63a4a' : '#ffd54a';
+  ctx.beginPath(); ctx.moveTo(-0.06, -0.05); ctx.lineTo(-0.15, -0.11); ctx.lineTo(-0.11, -0.03); ctx.closePath(); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(-0.06, 0.05); ctx.lineTo(-0.15, 0.11); ctx.lineTo(-0.11, 0.03); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = m ? '#d9dce6' : '#ff4a3a'; roundRect(-0.12, -0.055, 0.2, 0.11, 0.04); ctx.fill();
+  ctx.fillStyle = m ? '#e0283c' : '#fff';
+  ctx.beginPath(); ctx.moveTo(0.07, -0.055); ctx.quadraticCurveTo(0.18, 0, 0.07, 0.055); ctx.closePath(); ctx.fill();
+  if (!m) { ctx.fillStyle = '#8fdcff'; ctx.beginPath(); ctx.arc(0.0, 0, 0.025, 0, Math.PI * 2); ctx.fill(); }
+  ctx.restore();
+}
 // life ring: one segment per floor bounce left, counting down as they are used
 function drawLives(o) {
   const n = o.lives, rr = R * 1.9;
@@ -1769,6 +1870,16 @@ function drawItem(it, time) {
       const a = time / 300 + k * 2.09;
       ctx.beginPath(); ctx.arc(x, y, 0.27, a, a + 0.9); ctx.stroke();
     }
+  } else if (def.pickup) {
+    const k = it.born == null ? 1 : Math.min(1, it.born), pop = k < 1 ? Math.sin(k * Math.PI / 2) * (1 + 0.3 * Math.sin(k * Math.PI)) : 1;
+    ctx.save(); ctx.translate(x, y); ctx.scale(pop, pop);
+    const g = ctx.createRadialGradient(0, 0, 0.05, 0, 0, 0.42);
+    g.addColorStop(0, 'rgba(255,213,74,0.45)'); g.addColorStop(1, 'rgba(255,213,74,0)');
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, 0.42, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(0, 0, 0.29 * pulse, 0, Math.PI * 2); ctx.fillStyle = def.bg; ctx.fill();
+    ctx.lineWidth = 0.045; ctx.strokeStyle = '#ffd54a'; ctx.setLineDash([0.12, 0.07]); ctx.lineDashOffset = -time / 300; ctx.stroke(); ctx.setLineDash([]);
+    ctx.restore();
+    text(def.icon, x, y, 0.28 * pop, 'SIZE ' + EMOJI);
   } else {
     ctx.beginPath(); ctx.arc(x, y, 0.3 * pulse, 0, Math.PI * 2); ctx.fillStyle = def.bg; ctx.fill();
     ctx.lineWidth = 0.035; ctx.strokeStyle = def.good ? 'rgba(255,255,255,0.5)' : '#ff4a6a'; ctx.stroke();
@@ -1867,6 +1978,9 @@ function updateStatus() {
   if (S.fever) chips.push(['fever', '🦩', S.fever.turns, S.fever.turns === 1 ? 'turn' : 'turns']);
   if (S.ufo && !S.ufo.leaving) chips.push(['ufo', '🛸', S.ufo.turns, S.ufo.turns === 1 ? 'turn' : 'turns']);
   if (S.chain) chips.push(['chain', '⛓', `${S.chain.next - 1}/${S.chain.size}`, 'chain']);
+  const pw = S.power || {}, live = mode === 'run';
+  if (pw.rocket || (live && rocketShot)) chips.push(['rocket', '🚀', pw.rocket, (pw.rocket === 1 ? 'shot' : 'shots') + ' left']);
+  if (pw.missile || (live && missileShot)) chips.push(['missile', '🎯', pw.missile, (pw.missile === 1 ? 'shot' : 'shots') + ' left']);
   const cls = n === 0 ? 'empty' : armed ? 'armed' : mode === 'aim' ? 'ready' : '';
   const key = n + cls + JSON.stringify(chips);
   if (key === statusShown) return;
@@ -1935,6 +2049,7 @@ function frame(t) {
     });
     if (S.ufo && S.ufo.gulp > 0) S.ufo.gulp -= dt;
     updateFlamingos(dt);
+    for (const it of S.items) if (it.born != null && it.born < 1) it.born = Math.min(1, it.born + dt * 3);
     winks = winks.filter(w => {
       const before = w.t; w.t -= dt;
       if (before > 0.25 && w.t <= 0.25) burst(w.x, w.y, w.into ? '#ff9a3d' : '#5fd4ff', 12);
