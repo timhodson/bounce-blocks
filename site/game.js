@@ -128,8 +128,8 @@ function spawnRow() {
     let hp = chance(0.25) ? L * 2 : L;
     const b = { id: S.nextId++, c, r: 0, hp, shape: 'sq' };
     if (L > 2 && chance(0.15)) { b.shape = 'tri'; b.o = rnd(4); }
-    else if (L > 3 && chance(0.09)) { b.bomb = L; b.bv = 2; }
-    else if (L >= 15 && chance(0.05)) { b.robot = hp; }
+    else if (L > 3 && chance(0.07)) { b.bomb = L; b.bv = 2; }
+    else if (L >= 15 && chance(0.04)) { b.robot = hp; }
     S.blocks.push(b);
   }
   // chain set: 3 blocks (4 from level 40) to destroy in a marked order for a chain reaction
