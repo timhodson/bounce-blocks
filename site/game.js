@@ -1428,178 +1428,199 @@ function moonTurn() {
 }
 function moonOver() { const m = moon(); return m && m.r0 + 2 >= ROWS; }
 function moonTurnsLeft() { const m = moon(); return m ? Math.max(0, ROWS - 3 - m.r0) : 0; }
-// ---- Doom Orb pixel art ----
-// The surface is a flat map (longitude × latitude) of materials, generated once per orb. Each frame
-// it is wrapped onto a sphere at low resolution, lit from the top left and posterised with a little
-// dithering, so everything on it bends round the curve. Structures on the north pole poke out above.
-const ORB_PX = 20, ORB_N = 84, TW = 96, TH = 48;   // pixels per cell, canvas size, map size
-const ORB_COL = [
-  [138, 130, 136], [92, 84, 94], [182, 174, 176],            // 0 rock, 1 crater floor, 2 crater rim
-  [200, 150, 62], [122, 85, 34], [184, 103, 58],             // 3 brass, 4 brass seam, 5 copper pipe
-  [110, 225, 215], [230, 255, 250], [255, 211, 107],          // 6 dome glass, 7 glass glint, 8 lit window
-  [59, 44, 28], [90, 95, 107], [127, 240, 255], [40, 38, 46] // 9 dark window, 10 iron, 11 power coil, 12 vent
-];
-const ORB_GLOW = new Set([8, 11]);
-let orbMap = null, orbSeed = -1, orbCv = null, orbImg = null;
-function orbRand(seed) { let s = seed >>> 0 || 1; return () => { s ^= s << 13; s ^= s >>> 17; s ^= s << 5; return ((s >>> 0) % 100000) / 100000; }; }
-function buildOrbMap(seed) {
-  const rnd = orbRand(seed * 7919 + 13), m = new Uint8Array(TW * TH);
-  const set = (x, y, v) => { if (y >= 0 && y < TH) m[((x % TW) + TW) % TW + y * TW] = v; };
-  const get = (x, y) => m[((x % TW) + TW) % TW + y * TW];
-  // rough rock: value noise picks light and dark patches
-  const g = []; for (let i = 0; i < 13 * 7; i++) g.push(rnd());
-  for (let y = 0; y < TH; y++) for (let x = 0; x < TW; x++) {
-    const gx = x / 8, gy = y / 8, ix = Math.floor(gx), iy = Math.floor(gy), fx = gx - ix, fy = gy - iy;
-    const at = (a, b) => g[(a % 12) + Math.min(6, b) * 13];
-    const n = (at(ix, iy) * (1 - fx) + at(ix + 1, iy) * fx) * (1 - fy) + (at(ix, iy + 1) * (1 - fx) + at(ix + 1, iy + 1) * fx) * fy;
-    m[x + y * TW] = n < 0.22 ? 1 : n > 0.8 ? 2 : 0;
-  }
-  // craters (wider in longitude near the poles, so they stay round on the sphere)
-  for (let k = 0; k < 14; k++) {
-    const x0 = rnd() * TW, y0 = 4 + rnd() * (TH - 8), r = 1.5 + rnd() * 3, sq = 1 / Math.max(0.3, Math.cos((y0 / TH - 0.5) * Math.PI));
-    for (let y = Math.floor(y0 - r - 1); y <= y0 + r + 1; y++) for (let x = Math.floor(x0 - r * sq - 1); x <= x0 + r * sq + 1; x++) {
-      const d = Math.hypot((x - x0) / sq, y - y0);
-      if (d < r - 0.6) set(x, y, 1); else if (d < r + 0.4) set(x, y, 2);
-    }
-  }
-  // brass belt round the equator: riveted plates and rows of windows
-  const e0 = TH / 2 - 4;
-  for (let x = 0; x < TW; x++) for (let y = e0; y < e0 + 8; y++) {
-    const edge = y === e0 || y === e0 + 7, seam = x % 8 === 0;
-    let v = edge || seam ? 4 : 3;
-    if ((y === e0 + 3 || y === e0 + 4) && x % 3 === 1 && !seam) v = rnd() < 0.7 ? 8 : 9;
-    set(x, y, v);
-  }
-  // copper pipes running round at two latitudes, with joints
-  for (const py of [e0 - 6, e0 + 13]) for (let x = 0; x < TW; x++) set(x, py, x % 12 === 0 ? 4 : 5);
-  // glass domes (habitats and greenhouses), with an iron rim and a glint
-  const domes = [];
-  for (let k = 0; k < 7; k++) {
-    const x0 = Math.floor(rnd() * TW), north = k % 2 === 0, y0 = north ? 8 + Math.floor(rnd() * 6) : TH - 9 - Math.floor(rnd() * 6), r = 3 + Math.floor(rnd() * 2);
-    domes.push([x0, y0]);
-    for (let y = y0 - r - 1; y <= y0 + r + 1; y++) for (let x = x0 - r - 2; x <= x0 + r + 2; x++) {
-      const d = Math.hypot((x - x0) / 1.3, y - y0);
-      if (d <= r) set(x, y, 6); else if (d <= r + 0.9) set(x, y, 10);
-    }
-    set(x0 - 1, y0 - 1, 7);
-    // a pipe from each dome down (or up) to the nearest copper ring
-    const ty = north ? e0 - 6 : e0 + 13;
-    for (let y = Math.min(y0, ty); y <= Math.max(y0, ty); y++) if (get(x0, y) !== 6 && get(x0, y) !== 7) set(x0, y, 5);
-  }
-  // little settlements: clusters of lit windows in the rock
-  for (let k = 0; k < 9; k++) {
-    const x0 = Math.floor(rnd() * TW), y0 = 5 + Math.floor(rnd() * (TH - 10));
-    if (Math.abs(y0 - TH / 2) < 7) continue;
-    for (let j = 0; j < 4; j++) { const x = x0 + j * 2, y = y0 + (j % 2); set(x, y, 10); set(x, y - 1, rnd() < 0.75 ? 8 : 9); set(x + 1, y, 10); }
-  }
-  // power plants on the belt: iron housing round a glowing coil that feeds the death ray
-  for (let k = 0; k < 3; k++) {
-    const x0 = Math.floor(k * TW / 3 + rnd() * 10);
-    for (let y = e0 - 3; y <= e0 + 10; y++) for (let x = x0 - 3; x <= x0 + 3; x++) set(x, y, Math.abs(x - x0) <= 1 && y > e0 - 2 && y < e0 + 9 ? 11 : 10);
-  }
-  // gears set into the rock
-  for (let k = 0; k < 3; k++) {
-    const x0 = rnd() * TW, y0 = k % 2 ? 6 + rnd() * 4 : TH - 7 - rnd() * 4, r = 2.6;
-    for (let y = Math.floor(y0 - 4); y <= y0 + 4; y++) for (let x = Math.floor(x0 - 5); x <= x0 + 5; x++) {
-      const dx = (x - x0) / 1.3, dy = y - y0, d = Math.hypot(dx, dy), a = Math.atan2(dy, dx);
-      const tooth = Math.cos(a * 8) > 0.3 ? 1 : 0;
-      if (d < 1) set(x, y, 3); else if (d < r) set(x, y, d < 1.8 ? 12 : 10); else if (d < r + tooth) set(x, y, 10);
-    }
-  }
-  // steam vents
-  for (let k = 0; k < 10; k++) set(Math.floor(rnd() * TW), 3 + Math.floor(rnd() * (TH - 6)), 12);
-  return m;
+// ---- Doom Orb artwork ----
+// The orb turns about a vertical axis, so lines of latitude are straight across and anything on
+// the surface is placed by longitude and latitude, then squashed towards the rim as it turns
+// away. A shading pass over the top keeps it all lit like one ball.
+let orbFeat = null, orbFeatSeed = -1;
+function orbFeatures(seed) {
+  let s = (seed * 7919 + 13) >>> 0 || 1;
+  const rnd = () => { s ^= s << 13; s ^= s >>> 17; s ^= s << 5; return ((s >>> 0) % 100000) / 100000; };
+  const out = [], D = Math.PI / 180;
+  const add = (kind, n, latMin, latMax, size) => { for (let k = 0; k < n; k++) {
+    const lat = (latMin + rnd() * (latMax - latMin)) * D * (rnd() < 0.5 ? -1 : 1);
+    out.push({ kind, lon: rnd() * Math.PI * 2, lat, s: size[0] + rnd() * (size[1] - size[0]), ph: rnd() * 6 });
+  } };
+  add('crater', 12, 15, 65, [0.1, 0.22]);
+  add('town', 9, 16, 50, [0.12, 0.16]);
+  add('gear', 3, 30, 55, [0.14, 0.18]);
+  add('dome', 8, 22, 55, [0.15, 0.22]);
+  for (let k = 0; k < 3; k++) out.push({ kind: 'coil', lon: (k + rnd() * 0.5) * Math.PI * 2 / 3, lat: 0, s: 0.13, ph: rnd() * 6 });
+  return out;
 }
-const BAYER = [0, 0.5, 0.75, 0.25];
-function renderOrb(m, time) {
-  if (!orbCv) { orbCv = document.createElement('canvas'); orbCv.width = orbCv.height = ORB_N; orbImg = orbCv.getContext('2d').createImageData(ORB_N, ORB_N); }
-  const seed = m ? m.seed || 1 : orbSeed;
-  if (!orbMap || seed !== orbSeed) { orbMap = buildOrbMap(seed); orbSeed = seed; }
-  const d = orbImg.data; d.fill(0);
-  const R = MOON_R * ORB_PX, c = ORB_N / 2, rot = time / 7000;
-  const L = [-0.5, -0.62, 0.6], ll = Math.hypot(...L);
-  const charge = moonEntry && !moonEntry.fired ? 1 : 0;
-  const coil = 0.85 + 0.15 * Math.sin(time / 120) + charge * 0.4;
-  const blink = Math.floor(time / 700);
-  for (let py = 0; py < ORB_N; py++) for (let px = 0; px < ORB_N; px++) {
-    const x = (px + 0.5 - c) / R, y = (py + 0.5 - c) / R, rr = x * x + y * y;
-    if (rr > 1) continue;
-    const z = Math.sqrt(1 - rr);
-    const lon = Math.atan2(x, z) + rot, lat = Math.asin(y);
-    const tx = Math.floor(((lon / (2 * Math.PI)) % 1 + 1) % 1 * TW), ty = Math.min(TH - 1, Math.floor((lat / Math.PI + 0.5) * TH));
-    let mat = orbMap[tx + ty * TW];
-    if (mat === 8 && ((tx * 7 + ty * 3 + blink) % 11) === 0) mat = 9;   // windows flick on and off
-    const col = ORB_COL[mat];
-    let r, g2, b;
-    if (ORB_GLOW.has(mat)) {
-      const k = mat === 11 ? coil : 1;
-      r = col[0] * k; g2 = col[1] * k; b = col[2] * k;
-    } else {
-      let sh = Math.max(0, (x * L[0] + y * L[1] + z * L[2]) / ll);
-      sh = 0.34 + 0.8 * sh;
-      sh = Math.floor(sh * 5 + BAYER[(px & 1) + 2 * (py & 1)]) / 5;   // posterise with 2x2 dithering
-      r = col[0] * sh; g2 = col[1] * sh; b = col[2] * sh;
-      if (rr > 0.86) { r *= 0.7; g2 *= 0.7; b *= 0.78; }            // dark outline ring
+const BELT = 0.19, PIPE_LAT = 0.48;   // belt half-height (in radii), pipe latitude (radians)
+function onOrb(cx, cy, lon, lat, rot, fn) {
+  const a = lon + rot, x = Math.cos(lat) * Math.sin(a), y = Math.sin(lat), z = Math.cos(lat) * Math.cos(a);
+  if (z < 0.04) return;
+  ctx.save();
+  ctx.translate(cx + x * MOON_R, cy + y * MOON_R);
+  const ang = Math.atan2(y, x); ctx.rotate(ang); ctx.scale(z, 1); ctx.rotate(-ang);
+  ctx.globalAlpha *= Math.min(1, z * 4);
+  fn(z);
+  ctx.restore();
+}
+function circle(x, y, r) { ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); }
+function drawOrbFeature(f, time, charge) {
+  const s = f.s;
+  switch (f.kind) {
+    case 'crater': {
+      const g = ctx.createRadialGradient(s * 0.25, s * 0.3, 0, 0, 0, s);
+      g.addColorStop(0, 'rgba(36,30,44,0.7)'); g.addColorStop(1, 'rgba(36,30,44,0.3)');
+      ctx.fillStyle = g; circle(0, 0, s); ctx.fill();
+      ctx.lineWidth = 0.025;
+      ctx.strokeStyle = 'rgba(36,30,44,0.5)'; ctx.beginPath(); ctx.arc(0, 0, s, Math.PI * 1.1, Math.PI * 2.1); ctx.stroke();
+      ctx.strokeStyle = 'rgba(255,245,235,0.45)'; ctx.beginPath(); ctx.arc(0, 0, s, Math.PI * 0.1, Math.PI * 1.1); ctx.stroke();
+          break;
     }
-    const i = (px + py * ORB_N) * 4;
-    d[i] = Math.min(255, r); d[i + 1] = Math.min(255, g2); d[i + 2] = Math.min(255, b); d[i + 3] = 255;
+    case 'dome': {
+      ctx.fillStyle = '#4a4552'; circle(0, 0, s * 1.18); ctx.fill();
+      ctx.strokeStyle = '#c8963e'; ctx.lineWidth = 0.03; circle(0, 0, s * 1.12); ctx.stroke();
+      const g = ctx.createRadialGradient(-s * 0.35, -s * 0.4, s * 0.05, 0, 0, s);
+      g.addColorStop(0, '#dafff8'); g.addColorStop(0.45, '#5fd0c6'); g.addColorStop(1, '#1d5f6a');
+      ctx.fillStyle = g; circle(0, 0, s); ctx.fill();
+      // little lights of the people living inside
+      ctx.fillStyle = '#ffd36b';
+      for (let k = 0; k < 3; k++) { circle(Math.cos(f.ph + k * 2.1) * s * 0.45, Math.sin(f.ph + k * 2.1) * s * 0.4 + s * 0.15, s * 0.09); ctx.fill(); }
+      ctx.fillStyle = 'rgba(255,255,255,0.8)'; ctx.beginPath(); ctx.ellipse(-s * 0.4, -s * 0.45, s * 0.22, s * 0.1, -0.6, 0, Math.PI * 2); ctx.fill();
+      break;
+    }
+    case 'town': {
+      for (let k = 0; k < 3; k++) {
+        const x = (k - 1) * s * 0.9, h = s * (0.7 + 0.3 * ((k + f.ph) % 2));
+        ctx.fillStyle = '#5a5562'; roundRect(x - s * 0.38, -h / 2, s * 0.76, h, s * 0.12); ctx.fill();
+        const lit = (Math.floor(time / 900 + f.ph * 3 + k) % 5) !== 0;
+        ctx.fillStyle = lit ? '#ffd36b' : '#3b2c1c'; roundRect(x - s * 0.16, -h / 2 + s * 0.15, s * 0.32, s * 0.26, s * 0.06); ctx.fill();
+      }
+      break;
+    }
+    case 'gear': {
+      ctx.save(); ctx.rotate(time / 1400 + f.ph);
+      ctx.fillStyle = '#6e6a76'; ctx.beginPath();
+      for (let k = 0; k < 20; k++) { const a = k * Math.PI / 10, r = k % 2 ? s : s * 0.8; ctx.lineTo(Math.cos(a - 0.12) * r, Math.sin(a - 0.12) * r); ctx.lineTo(Math.cos(a + 0.12) * r, Math.sin(a + 0.12) * r); }
+      ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#3e3a46'; circle(0, 0, s * 0.55); ctx.fill();
+      ctx.fillStyle = '#c8963e'; circle(0, 0, s * 0.25); ctx.fill();
+      ctx.restore();
+      break;
+    }
+    case 'coil': {
+      ctx.fillStyle = '#3e3a46'; roundRect(-s * 0.7, -s * 1.5, s * 1.4, s * 3, s * 0.3); ctx.fill();
+      const glow = 0.75 + 0.25 * Math.sin(time / 110 + f.ph) + charge * 0.5;
+      const g = ctx.createRadialGradient(0, 0, 0, 0, 0, s * 2);
+      g.addColorStop(0, `rgba(160,250,255,${Math.min(1, 0.7 * glow)})`); g.addColorStop(1, 'rgba(90,220,255,0)');
+      ctx.fillStyle = g; circle(0, 0, s * 2); ctx.fill();
+      ctx.fillStyle = '#e6feff'; roundRect(-s * 0.25, -s * 1.15, s * 0.5, s * 2.3, s * 0.2); ctx.fill();
+      ctx.strokeStyle = '#c8963e'; ctx.lineWidth = 0.03;
+      for (let k = -2; k <= 2; k++) { ctx.beginPath(); ctx.moveTo(-s * 0.45, k * s * 0.45); ctx.lineTo(s * 0.45, k * s * 0.45); ctx.stroke(); }
+      break;
+    }
   }
-  const put = (px, py, rgb) => { if (px < 0 || py < 0 || px >= ORB_N || py >= ORB_N) return; const i = (px + py * ORB_N) * 4; d[i] = rgb[0]; d[i + 1] = rgb[1]; d[i + 2] = rgb[2]; d[i + 3] = 255; };
-  const rect = (x0, y0, w, h, rgb) => { for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) put(x, y, rgb); };
-  // structures on the north pole: smokestacks, a lattice power mast and a dish-less antenna.
-  // Anything that would sit over the slot is left out so the slot stays clear.
-  const top = Math.round(c - R), slotA = m ? m.slot : 99;
-  const clearOf = dx => { const a = Math.atan2(-R, dx); let da = a - slotA; while (da > Math.PI) da -= 2 * Math.PI; while (da < -Math.PI) da += 2 * Math.PI; return Math.abs(da) > SLOT_HALF + 0.25; };
-  const IRON = [90, 95, 107], IRON_D = [52, 55, 64], BRASS = [200, 150, 62], STEAM = [205, 205, 215];
-  for (const [dx, h] of [[-9, 6], [-5, 8]]) {
+}
+function drawOrbBody(cx, cy, m, time) {
+  const R = MOON_R, rot = time / 7000 * (m ? -m.side : 1), charge = moonEntry && !moonEntry.fired ? 1 : 0;
+  const seed = m ? m.seed || 1 : orbFeatSeed;
+  if (!orbFeat || seed !== orbFeatSeed) { orbFeat = orbFeatures(seed); orbFeatSeed = seed; }
+  // gunmetal and rock
+  const g = ctx.createRadialGradient(cx - 0.5, cy - 0.6, 0.15, cx, cy, R);
+  g.addColorStop(0, '#d2c9c0'); g.addColorStop(0.5, '#827a85'); g.addColorStop(1, '#3a3341');
+  ctx.fillStyle = g; circle(cx, cy, R); ctx.fill();
+  ctx.save(); circle(cx, cy, R - 0.005); ctx.clip();
+  for (const f of orbFeat) if (f.kind === 'crater') onOrb(cx, cy, f.lon, f.lat, rot, () => drawOrbFeature(f, time, charge));
+  // copper pipes round two latitudes, with brass joints
+  for (const sgn of [-1, 1]) {
+    const y = cy + Math.sin(PIPE_LAT) * R * sgn;
+    ctx.strokeStyle = '#7a3f22'; ctx.lineWidth = 0.075; ctx.beginPath(); ctx.moveTo(cx - R, y); ctx.lineTo(cx + R, y); ctx.stroke();
+    ctx.strokeStyle = '#d98a55'; ctx.lineWidth = 0.025; ctx.beginPath(); ctx.moveTo(cx - R, y - 0.015); ctx.lineTo(cx + R, y - 0.015); ctx.stroke();
+    for (let k = 0; k < 12; k++) {
+      const a = k * Math.PI / 6 + rot, z = Math.cos(a); if (z < 0.1) continue;
+      ctx.fillStyle = '#c8963e'; ctx.fillRect(cx + Math.sin(a) * Math.cos(PIPE_LAT) * R - 0.03 * z, y - 0.06, 0.06 * z, 0.12);
+    }
+  }
+  // the brass belt round the middle, with plate seams and windows
+  const by = BELT * R;
+  const bg = ctx.createLinearGradient(0, cy - by, 0, cy + by);
+  bg.addColorStop(0, '#7a5522'); bg.addColorStop(0.25, '#e2b261'); bg.addColorStop(0.6, '#b07e34'); bg.addColorStop(1, '#5e3f18');
+  ctx.fillStyle = bg; ctx.fillRect(cx - R, cy - by, R * 2, by * 2);
+  ctx.fillStyle = 'rgba(40,24,8,0.6)'; ctx.fillRect(cx - R, cy - by, R * 2, 0.03); ctx.fillRect(cx - R, cy + by - 0.03, R * 2, 0.03);
+  const N = 24;
+  for (let k = 0; k < N; k++) {
+    const a = k * Math.PI * 2 / N + rot, z = Math.cos(a); if (z < 0.05) continue;
+    const x = cx + Math.sin(a) * R;
+    ctx.fillStyle = 'rgba(60,36,10,0.55)'; ctx.fillRect(x - 0.012, cy - by, 0.024, by * 2);
+    const a2 = a + Math.PI / N, z2 = Math.cos(a2); if (z2 < 0.1) continue;
+    const wx = cx + Math.sin(a2) * R, lit = (Math.floor(time / 800) * 7 + k * 3) % 9 !== 0;
+    ctx.fillStyle = lit ? '#ffd36b' : '#3b2c1c';
+    roundRect(wx - 0.06 * z2, cy - 0.09, 0.12 * z2, 0.15, 0.03 * z2); ctx.fill();
+    if (lit) { ctx.fillStyle = 'rgba(255,220,130,0.25)'; roundRect(wx - 0.09 * z2, cy - 0.12, 0.18 * z2, 0.21, 0.05 * z2); ctx.fill(); }
+  }
+  for (const f of orbFeat) if (f.kind !== 'crater') onOrb(cx, cy, f.lon, f.lat, rot, () => drawOrbFeature(f, time, charge));
+  // shading over everything, so it reads as one lit ball
+  const sh = ctx.createRadialGradient(cx - 0.45, cy - 0.55, R * 0.25, cx, cy, R);
+  sh.addColorStop(0, 'rgba(255,255,255,0.12)'); sh.addColorStop(0.55, 'rgba(20,10,30,0)'); sh.addColorStop(1, 'rgba(20,10,30,0.6)');
+  ctx.fillStyle = sh; ctx.fillRect(cx - R, cy - R, R * 2, R * 2);
+  ctx.restore();
+  ctx.strokeStyle = 'rgba(20,12,26,0.7)'; ctx.lineWidth = 0.04; circle(cx, cy, R); ctx.stroke();
+}
+// smokestacks, a power mast and an antenna standing on top (left out where they'd cover the slot)
+function drawOrbTop(cx, cy, m, time) {
+  const R = MOON_R, charge = moonEntry && !moonEntry.fired ? 1 : 0;
+  const clearOf = dx => { if (!m) return true; let da = Math.atan2(-R, dx) - m.slot; while (da > Math.PI) da -= 2 * Math.PI; while (da < -Math.PI) da += 2 * Math.PI; return Math.abs(da) > SLOT_HALF + 0.25; };
+  const baseY = dx => cy - Math.sqrt(R * R - dx * dx) + 0.06;
+  const iron = (x, w) => { const g = ctx.createLinearGradient(x - w / 2, 0, x + w / 2, 0); g.addColorStop(0, '#3a3644'); g.addColorStop(0.4, '#8d8898'); g.addColorStop(1, '#2e2a36'); return g; };
+  for (const [dx, h] of [[-0.55, 0.32], [-0.3, 0.44]]) {
     if (!clearOf(dx)) continue;
-    const x0 = Math.round(c + dx), base = top + Math.round(R - Math.sqrt(R * R - dx * dx)) + 2;
-    rect(x0, base - h, 3, h, IRON); rect(x0 + 2, base - h, 1, h, IRON_D); rect(x0 - 1, base - h, 5, 1, BRASS); rect(x0, base - Math.floor(h / 2), 3, 1, BRASS);
-    // steam puffs drifting up and to the side
-    for (let k = 0; k < 3; k++) {
-      const f = ((time / 1600 + k / 3 + dx * 0.07) % 1 + 1) % 1, sx = Math.round(x0 + 1 + f * 4), sy = Math.round(base - h - 2 - f * 9), s = f < 0.5 ? 2 : 1;
-      if (f < 0.9) rect(sx - (s >> 1), sy - (s >> 1), s + 1, s, STEAM);
+    const x = cx + dx, b = baseY(dx), w = 0.15;
+    // steam
+    for (let k = 0; k < 4; k++) {
+      const f = ((time / 1800 + k / 4 + dx) % 1 + 1) % 1, sx = x + f * 0.25, sy = b - h - 0.05 - f * 0.5, r = 0.06 + f * 0.1;
+      const sg = ctx.createRadialGradient(sx, sy, 0, sx, sy, r);
+      sg.addColorStop(0, `rgba(230,228,240,${0.55 * (1 - f)})`); sg.addColorStop(1, 'rgba(230,228,240,0)');
+      ctx.fillStyle = sg; circle(sx, sy, r); ctx.fill();
+    }
+    ctx.fillStyle = iron(x, w); roundRect(x - w / 2, b - h, w, h, 0.03); ctx.fill();
+    ctx.fillStyle = '#c8963e'; roundRect(x - w / 2 - 0.025, b - h - 0.02, w + 0.05, 0.05, 0.02); ctx.fill();
+    ctx.fillRect(x - w / 2, b - h * 0.5, w, 0.03);
+  }
+  if (clearOf(0.4)) {
+    const x = cx + 0.4, b = baseY(0.4), h = 0.62, tipY = b - h;
+    ctx.strokeStyle = '#5d5868'; ctx.lineWidth = 0.025; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(x - 0.13, b); ctx.lineTo(x, tipY); ctx.lineTo(x + 0.13, b); ctx.stroke();
+    ctx.lineWidth = 0.015; ctx.beginPath();
+    for (let k = 1; k < 5; k++) { const f = k / 5, w = 0.13 * (1 - f), y = b - h * f, w2 = 0.13 * (1 - f - 0.2), y2 = b - h * (f + 0.2); ctx.moveTo(x - w, y); ctx.lineTo(x + w, y); if (k < 4) { ctx.moveTo(x - w, y); ctx.lineTo(x + w2, y2); } }
+    ctx.stroke();
+    const glow = 0.75 + 0.25 * Math.sin(time / 90) + charge * 0.5;
+    const gg = ctx.createRadialGradient(x, tipY, 0, x, tipY, 0.22 * glow);
+    gg.addColorStop(0, 'rgba(200,255,255,0.95)'); gg.addColorStop(0.35, 'rgba(110,230,255,0.6)'); gg.addColorStop(1, 'rgba(90,200,255,0)');
+    ctx.fillStyle = gg; circle(x, tipY, 0.22 * glow); ctx.fill();
+    ctx.fillStyle = '#f2ffff'; circle(x, tipY, 0.05); ctx.fill();
+    if (Math.random() < 0.2 + charge * 0.6) {   // crackle
+      ctx.strokeStyle = 'rgba(210,255,255,0.9)'; ctx.lineWidth = 0.018; ctx.beginPath(); ctx.moveTo(x, tipY);
+      let px = x, py = tipY; const a = -Math.random() * Math.PI;
+      for (let k = 1; k <= 3; k++) { px += Math.cos(a) * 0.07 + (Math.random() - 0.5) * 0.05; py += Math.sin(a) * 0.07 + (Math.random() - 0.5) * 0.05; ctx.lineTo(px, py); }
+      ctx.stroke();
     }
   }
-  if (clearOf(6)) {
-    // lattice mast with a crackling orb that powers the death ray
-    const x0 = Math.round(c + 6), base = top + Math.round(R - Math.sqrt(R * R - 36)) + 2, h = 11;
-    for (let y = 0; y < h; y++) { const w = Math.max(1, Math.round((h - y) / 3)); put(x0 - w, base - y, IRON); put(x0 + w, base - y, IRON); if (y % 3 === 0) for (let x = -w; x <= w; x++) put(x0 + x, base - y, IRON_D); }
-    const glow = 0.8 + 0.2 * Math.sin(time / 90) + charge * 0.3, G = [Math.min(255, 150 * glow), Math.min(255, 245 * glow), 255];
-    rect(x0 - 1, base - h - 2, 3, 3, G); put(x0, base - h - 3, G); put(x0 - 2, base - h - 1, G); put(x0 + 2, base - h - 1, G);
-    if (Math.random() < 0.25 + charge * 0.5) { const a = Math.random() * Math.PI; for (let k = 2; k < 5; k++) put(Math.round(x0 + Math.cos(a) * k), Math.round(base - h - 1 - Math.sin(a) * k), [220, 255, 255]); }
+  if (clearOf(0)) {
+    const b = baseY(0);
+    ctx.strokeStyle = '#5d5868'; ctx.lineWidth = 0.02; ctx.beginPath(); ctx.moveTo(cx, b); ctx.lineTo(cx, b - 0.3); ctx.stroke();
+    const on = Math.floor(time / 450) % 2;
+    if (on) { const rg = ctx.createRadialGradient(cx, b - 0.3, 0, cx, b - 0.3, 0.1); rg.addColorStop(0, 'rgba(255,90,70,0.9)'); rg.addColorStop(1, 'rgba(255,90,70,0)'); ctx.fillStyle = rg; circle(cx, b - 0.3, 0.1); ctx.fill(); }
+    ctx.fillStyle = on ? '#ff6a50' : '#6a2020'; circle(cx, b - 0.3, 0.035); ctx.fill();
   }
-  if (clearOf(-1)) {
-    const x0 = Math.round(c - 1), base = top + 2;
-    rect(x0, base - 5, 1, 5, IRON_D); put(x0, base - 6, (Math.floor(time / 400) % 2) ? [255, 80, 60] : [120, 30, 30]);
-  }
-  // the death-ray emitter: brass housing with a red lens, facing across the board
-  const side = m ? m.side : 1, ex = Math.round(c + side * 0.55 * ORB_PX), ey = Math.round(c + 0.35 * ORB_PX);
-  const pulse = 0.5 + 0.5 * Math.sin(time / 300) + charge * 0.5;
-  for (let y = -8; y <= 8; y++) for (let x = -8; x <= 8; x++) {
-    const dd = Math.hypot(x, y);
-    if (dd > 7.6) continue;
-    let rgb;
-    if (dd > 6.2) rgb = (Math.atan2(y, x) * 8 / Math.PI & 1) ? [122, 85, 34] : [200, 150, 62];   // riveted brass ring
-    else if (dd > 5) rgb = [30, 28, 36];
-    else { const k = 1 - dd / 5; rgb = [Math.min(255, 150 + 105 * k + 40 * pulse), Math.min(255, 30 + 200 * k * k * pulse), Math.min(255, 20 + 160 * k * k * k)]; }
-    put(ex + x, ey + y, rgb);
-  }
-  put(ex - 2, ey - 2, [255, 255, 255]); put(ex - 1, ey - 2, [255, 220, 200]);
-  // the slot: a dark gash in the rim with a glowing inside
-  if (m && !m.dying) {
-    const sp = 0.5 + 0.5 * Math.sin(time / 300);
-    for (let py = 0; py < ORB_N; py++) for (let px = 0; px < ORB_N; px++) {
-      const x = px + 0.5 - c, y = py + 0.5 - c, dd = Math.hypot(x, y);
-      if (dd > R || dd < R - 6) continue;
-      let da = Math.atan2(y, x) - m.slot; while (da > Math.PI) da -= 2 * Math.PI; while (da < -Math.PI) da += 2 * Math.PI;
-      if (Math.abs(da) > SLOT_HALF) continue;
-      const inner = dd < R - 1.5 && dd > R - 4.5 && Math.abs(da) < SLOT_HALF - 0.04;
-      put(px, py, inner ? [255, Math.round(150 + 70 * sp), Math.round(40 + 40 * sp)] : [14, 8, 6]);
-    }
-  }
-  orbCv.getContext('2d').putImageData(orbImg, 0, 0);
-  return orbCv;
+}
+// the death-ray emitter: riveted brass housing round a red lens
+function drawOrbEye(ex, ey, time) {
+  const charge = moonEntry && !moonEntry.fired ? 1 : 0, pulse = 0.5 + 0.5 * Math.sin(time / 300) + charge * 0.5;
+  const rg = ctx.createRadialGradient(ex - 0.1, ey - 0.12, 0.05, ex, ey, 0.42);
+  rg.addColorStop(0, '#f6d48a'); rg.addColorStop(0.6, '#c8963e'); rg.addColorStop(1, '#6a4818');
+  ctx.fillStyle = rg; circle(ex, ey, 0.42); ctx.fill();
+  ctx.fillStyle = '#5e3f18';
+  for (let k = 0; k < 10; k++) { const a = k * Math.PI / 5; circle(ex + Math.cos(a) * 0.37, ey + Math.sin(a) * 0.37, 0.022); ctx.fill(); }
+  ctx.fillStyle = '#16141c'; circle(ex, ey, 0.31); ctx.fill();
+  const eg = ctx.createRadialGradient(ex, ey, 0.02, ex, ey, 0.27);
+  eg.addColorStop(0, '#fff2e0'); eg.addColorStop(0.3, '#ff4a3a'); eg.addColorStop(1, 'rgba(120,0,0,0.9)');
+  ctx.fillStyle = eg; circle(ex, ey, 0.24 + 0.03 * Math.min(1, pulse)); ctx.fill();
+  ctx.fillStyle = 'rgba(255,255,255,0.75)'; ctx.beginPath(); ctx.ellipse(ex - 0.09, ey - 0.1, 0.06, 0.03, -0.6, 0, Math.PI * 2); ctx.fill();
 }
 
 function drawMoon(time) {
@@ -1612,12 +1633,10 @@ function drawMoon(time) {
   const halo = ctx.createRadialGradient(cx, cy, MOON_R * 0.8, cx, cy, MOON_R * 1.25);
   halo.addColorStop(0, 'rgba(255,80,60,0.25)'); halo.addColorStop(1, 'rgba(255,80,60,0)');
   ctx.fillStyle = halo; ctx.beginPath(); ctx.arc(cx, cy, MOON_R * 1.25, 0, Math.PI * 2); ctx.fill();
-  // the orb itself, drawn as pixel art (see renderOrb)
-  const img = renderOrb(m, time), half = ORB_N / ORB_PX / 2;
-  const smooth = ctx.imageSmoothingEnabled; ctx.imageSmoothingEnabled = false;
-  ctx.drawImage(img, cx - half, cy - half, half * 2, half * 2);
-  ctx.imageSmoothingEnabled = smooth;
+  drawOrbBody(cx, cy, m, time);
+  drawOrbTop(cx, cy, m, time);
   const ex = cx + (m ? m.side : 1) * 0.55, ey = cy + 0.35, pulse = 0.5 + 0.5 * Math.sin(time / 300);
+  drawOrbEye(ex, ey, time);
   // laser across the board while it blasts the blocks it pushed off
   if (moonEntry && moonEntry.beam > 0) {
     const f = moonEntry.beam / 0.5, toX = m.side > 0 ? W : 0;
@@ -1627,8 +1646,13 @@ function drawMoon(time) {
     ctx.strokeStyle = '#fff'; ctx.lineWidth = 0.07; ctx.beginPath(); ctx.moveTo(ex, ey); ctx.lineTo(toX, m.r0 + 1.5); ctx.stroke();
     ctx.globalAlpha = flick;
   }
-  // the slot itself is drawn in renderOrb; arrows point at it
+  // the slot: a dark gash in the rim with a pulsing orange glow inside
   if (m && !m.dying) {
+    const a0 = m.slot - SLOT_HALF, a1 = m.slot + SLOT_HALF;
+    ctx.lineCap = 'butt';
+    ctx.strokeStyle = '#0b0604'; ctx.lineWidth = 0.3; ctx.beginPath(); ctx.arc(cx, cy, MOON_R - 0.08, a0, a1); ctx.stroke();
+    ctx.strokeStyle = `rgba(255,${150 + 60 * pulse},40,${0.6 + 0.4 * pulse})`; ctx.lineWidth = 0.1;
+    ctx.beginPath(); ctx.arc(cx, cy, MOON_R - 0.12, a0 + 0.03, a1 - 0.03); ctx.stroke();
     // little chevrons pointing in, so it's easy to spot
     const sx = cx + Math.cos(m.slot) * (MOON_R + 0.32 + 0.06 * pulse), sy = cy + Math.sin(m.slot) * (MOON_R + 0.32 + 0.06 * pulse);
     ctx.save(); ctx.translate(sx, sy); ctx.rotate(m.slot + Math.PI);
