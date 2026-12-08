@@ -55,7 +55,7 @@ const STAT_DEFS = [
   ['blocks', 'Blocks destroyed'], ['damage', 'Damage dealt'], ['bestShot', 'Most blocks in one shot'],
   ['clears', 'Board clears'], ['bombs', 'Bombs set off'], ['zaps', 'Lightning strikes'],
   ['portals', 'Portal trips'], ['robots', 'Robots built'], ['ufos', 'UFOs shot down'],
-  ['stolen', 'Balls stolen by UFOs'], ['chains', 'Chain reactions'], ['flamingos', 'Flamingos chased off'], ['eggs', 'Eggs cracked'], ['eaten', 'Balls eaten by flamingos'], ['rockets', 'Rocket balls fired'], ['missiles', 'Missiles fired'], ['cats', 'Cats freed'], ['pats', 'Balls patted by cats'], ['caught', 'Balls caught by cats'], ['time', 'Time played'],
+  ['stolen', 'Balls stolen by UFOs'], ['chains', 'Chain reactions'], ['flamingos', 'Flamingos chased off'], ['eggs', 'Eggs cracked'], ['eaten', 'Balls eaten by flamingos'], ['rockets', 'Rocket balls fired'], ['missiles', 'Missiles fired'], ['beanstalks', 'Beanstalks grown'], ['leaves', 'Bean leaves cleared'], ['cats', 'Cats freed'], ['pats', 'Balls patted by cats'], ['caught', 'Balls caught by cats'], ['time', 'Time played'],
 ];
 let shotBlocks = 0;
 function st(key, n = 1) { if (S && S.stats) S.stats[key] = (S.stats[key] || 0) + n; }
@@ -148,7 +148,7 @@ function spawnRow() {
   const size = L >= 40 ? 4 : 3;
   if (L >= 12 && !S.chain && fresh.length >= size && chance(0.12)) {
     const pick = fresh.sort(() => Math.random() - 0.5).slice(0, size), id = S.nextId++;
-    pick.forEach((b, k) => { delete b.bomb; delete b.bv; delete b.robot; delete b.cat; b.shape = 'sq'; delete b.o; b.chain = { id, n: k + 1 }; });
+    pick.forEach((b, k) => { delete b.bomb; delete b.bv; delete b.robot; delete b.cat; delete b.seed; b.shape = 'sq'; delete b.o; b.chain = { id, n: k + 1 }; });
     S.chain = { id, next: 1, size };
   }
   // always one +1 ball
@@ -321,6 +321,7 @@ const Sound = (() => {
     pounce: () => ready('pounce', 80) && (noise(0.2, { f: 800, f2: 2400, q: 1, vol: 0.12 }), tone(300, 0.12, { f2: 160, vol: 0.12, when: 0.18 })),
     pat: () => ready('pat', 50) && (tone(520, 0.05, { f2: 760, type: 'triangle', vol: 0.12 }), noise(0.03, { f: 2500, vol: 0.06 })),
     catland: () => noise(0.1, { f: 400, type: 'lowpass', vol: 0.2 }),
+    grow: () => { for (let i = 0; i < 8; i++) tone(220 * Math.pow(1.12, i), 0.18, { type: 'triangle', vol: 0.07, when: i * 0.17 }); noise(1.4, { f: 300, f2: 1200, q: 2, vol: 0.06 }); },
     stomp: () => ready('stomp', 60) && (noise(0.12, { f: 320, type: 'lowpass', vol: 0.25 }), tone(95, 0.12, { f2: 45, vol: 0.22 })),
     over: () => ready(null, 0, true) && notes([523, 392, 330, 262], 0.22, { type: 'triangle', vol: 0.13, dur: 0.3 }),
     undo: () => ready(null, 0, true) && tone(800, 0.09, { f2: 480, vol: 0.08 }),
@@ -470,6 +471,8 @@ function destroy(b) {
   st('blocks'); shotBlocks++; if (b.bomb) st('bombs');
   if (b.robot) spawnRobot(b);
   if (b.cat) spawnCat(b);
+  if (b.seed) dropSeed(b);
+  if (b.leaf) { st('leaves'); burst(b.c + 0.5, b.r + 0.5, '#7be05a', 10); }
   if (b.chain && S.chain && b.chain.id === S.chain.id) chainStep(b);
   if (S.blocks.length === 0 && mode === 'run' && !clearedThisTurn) boardCleared();
   burst(b.c + 0.5, b.r + 0.5, b.bomb ? '#ffb347' : colorFor(b), b.bomb ? 26 : 12);
@@ -957,6 +960,208 @@ function missileBlast(o, b) {
   for (const n of side) damage(n, Math.max(1, Math.ceil(L / 4)));
 }
 
+// ---------- scenes ----------
+// From level 100, and every 50 levels after, a scene takes over for a few turns: one picked at random,
+// never the same one twice running.
+const SCENE_FROM = 100, SCENE_EVERY = 50, SCENES = ['fever', 'beanstalk'];
+function maybeStartScene() {
+  if (S.fever || S.scene || S.level < SCENE_FROM || (S.level - SCENE_FROM) % SCENE_EVERY !== 0) return;
+  const pool = SCENES.filter(k => k !== S.lastScene);
+  startScene(pool[rnd(pool.length)]);
+}
+function startScene(kind) {
+  S.lastScene = kind;
+  if (kind === 'fever') startFever(); else startBeanstalk();
+}
+
+// ---------- beanstalk scene ----------
+// A block in the new row hides a magic bean. Break it and the bean drops to the floor, rolls to the
+// nearer side and sprouts: a beanstalk winds up through the gaps (balls pass straight through it),
+// wiping out black holes and lightning in its way and wrapping tendrils round some blocks. Bean leaves
+// sprout into the empty spaces beside it: 20-point obstacles you have to clear to reach what's behind.
+// It keeps sprouting leaves for 4 turns, then withers.
+const BEAN_TURNS = 4, LEAF_HP = 20, GROW_TIME = 1.6;
+let bean = null, wither = null;   // falling bean and withering stalk: animation only
+function startBeanstalk() {
+  const row = S.blocks.filter(b => b.r === 0 && !b.chain && !b.bomb && !b.robot && !b.cat);
+  const b = row.length ? row[rnd(row.length)] : S.blocks.filter(x => !x.chain)[0];
+  if (!b) return;
+  b.seed = true; delete b.o; b.shape = 'sq';
+  S.scene = { kind: 'beanstalk', phase: 'seed', turns: BEAN_TURNS };
+  Sound.play('fever');
+  banner = { t: 0, life: 3, title: 'MAGIC BEAN!', sub: 'Break the bean block to see what grows', hue: 110 };
+}
+function addBlock(b) { b.poly = blockPoly(b); S.blocks.push(b); cellMap.set(b.r * COLS + b.c, b); }
+function dropSeed(b) {
+  const sc = S.scene; if (!sc || sc.kind !== 'beanstalk') return;
+  sc.phase = 'falling';
+  sc.side = b.c + 0.5 < W / 2 ? 0 : COLS - 1;
+  bean = { x: b.c + 0.5, y: b.r + 0.5, vy: 0, vx: 0, rot: 0, rolling: false };
+  Sound.play('reveal');
+}
+// the stalk's route: from the floor in its side column up to the top, stepping sideways into gaps
+function stalkPath(side) {
+  const path = []; let c = side;
+  for (let r = ROWS - 1; r >= 0; r--) {
+    if (blockAt(c, r) && !blockAt(c, r).leaf) {
+      const opts = [c - 1, c + 1].filter(x => x >= 0 && x < COLS && !blockAt(x, r));
+      if (opts.length) c = opts[rnd(opts.length)];
+    }
+    path.push([c, r]);
+  }
+  return path;
+}
+function clearStalkWay(sc) {
+  const on = new Set(sc.path.map(([c, r]) => r * COLS + c));
+  S.items = S.items.filter(it => {
+    if (!on.has(it.r * COLS + it.c) || !(it.kind === 'hole' || it.kind.startsWith('zap'))) return true;
+    burst(it.c + 0.5, it.r + 0.5, it.kind === 'hole' ? '#6b3cff' : '#7fdcff', 14); Sound.play('wink');
+    return false;
+  });
+}
+function sproutLeaves(sc, n) {
+  const on = new Set(sc.path.map(([c, r]) => r * COLS + c)), spots = [];
+  for (const [c, r] of sc.path) for (const [dc, dr] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
+    const x = c + dc, y = r + dr;
+    if (x < 0 || x >= COLS || y < 0 || y > ROWS - 3 || on.has(y * COLS + x) || blockAt(x, y)) continue;
+    if (S.items.some(it => it.c === x && it.r === y)) continue;
+    if (!spots.some(q => q[0] === x && q[1] === y)) spots.push([x, y]);
+  }
+  for (let k = 0; k < n && spots.length; k++) {
+    const [x, y] = spots.splice(rnd(spots.length), 1)[0];
+    addBlock({ id: S.nextId++, c: x, r: y, hp: LEAF_HP, shape: 'sq', leaf: true, sprout: 0, flip: chance(0.5) });
+  }
+}
+function pickTendrils(sc) {
+  const near = [];
+  for (const [c, r] of sc.path) for (const dc of [-1, 1]) { const b = blockAt(c + dc, r); if (b && !b.leaf) near.push([b.id, dc]); }
+  sc.tendrils = near.filter(() => chance(0.5)).slice(0, 5);
+}
+function growStalk() {
+  const sc = S.scene;
+  rebuildMap();
+  sc.phase = 'grown'; sc.grow = 0; sc.path = stalkPath(sc.side);
+  st('beanstalks'); Sound.play('grow');
+  banner = { t: 0, life: 2.6, title: 'BEANSTALK!', sub: `Bean leaves take ${LEAF_HP} hits to clear`, hue: 110 };
+}
+function updateBean(dt) {
+  const sc = S.scene;
+  if (wither && (wither.t -= dt) <= 0) wither = null;
+  for (const b of S.blocks) if (b.leaf && b.sprout != null && b.sprout < 1) b.sprout = Math.min(1, b.sprout + dt * 3);
+  if (!sc || sc.kind !== 'beanstalk') return;
+  if (sc.phase === 'falling' && bean) {
+    if (!bean.rolling) {
+      bean.vy += 20 * dt; bean.y += bean.vy * dt; bean.rot += dt * 6;
+      if (bean.y >= FLOOR - 0.1) { bean.y = FLOOR - 0.1; bean.rolling = true; Sound.play('catland'); }
+    } else {
+      const tx = sc.side + 0.5, dx = tx - bean.x;
+      bean.x += Math.sign(dx) * Math.min(Math.abs(dx), dt * 4); bean.rot += Math.sign(dx) * dt * 14;
+      if (Math.abs(dx) < 0.02) { bean = null; growStalk(); }
+    }
+  }
+  if (sc.phase === 'grown' && sc.grow < 1) {
+    const before = sc.grow; sc.grow = Math.min(1, sc.grow + dt / GROW_TIME);
+    if (before < 1 && sc.grow >= 1) { clearStalkWay(sc); pickTendrils(sc); sproutLeaves(sc, 5 + rnd(3)); Sound.play('pop'); }
+  }
+}
+// end of each turn while the beanstalk is up: it regrows through the new gaps and sprouts more leaves
+function beanTurn() {
+  const sc = S.scene; if (!sc || sc.kind !== 'beanstalk') return;
+  rebuildMap();
+  // leaves that reach the danger row wilt rather than end the game
+  S.blocks = S.blocks.filter(b => { if (b.leaf && b.r >= ROWS - 1) { burst(b.c + 0.5, b.r + 0.5, '#7be05a', 8); return false; } return true; });
+  rebuildMap();
+  if (sc.phase === 'falling') { bean = null; growStalk(); sc.grow = 1; clearStalkWay(sc); pickTendrils(sc); sproutLeaves(sc, 5 + rnd(3)); return; }
+  if (sc.phase !== 'grown') return;
+  if (--sc.turns <= 0) {
+    wither = { path: sc.path, side: sc.side, t: 1 };
+    S.blocks = S.blocks.filter(b => { if (b.leaf) { burst(b.c + 0.5, b.r + 0.5, '#c9b458', 8); return false; } return true; });
+    S.scene = null; rebuildMap();
+    banner = { t: 0, life: 2.4, title: 'THE BEANSTALK WITHERS', sub: 'The leaves fall away', hue: 50 };
+    return;
+  }
+  sc.path = stalkPath(sc.side); sc.grow = 1;
+  clearStalkWay(sc); pickTendrils(sc); sproutLeaves(sc, 2 + rnd(2));
+}
+// drawing: stalk behind the blocks, tendrils and the falling bean on top
+function stalkPoints(path) {
+  const pts = [[path[0][0] + 0.5, FLOOR]];
+  for (const [c, r] of path) pts.push([c + 0.5, r + 0.5]);
+  pts.push([path[path.length - 1][0] + 0.5, -0.3]);
+  return pts;
+}
+function drawStalk(time) {
+  const sc = S.scene && S.scene.kind === 'beanstalk' && S.scene.phase === 'grown' ? S.scene : null;
+  const src = sc || wither; if (!src || !src.path) return;
+  const pts = stalkPoints(src.path), k = sc ? sc.grow : 1, fade = sc ? 1 : wither.t;
+  // total length, and how much of it has grown
+  let total = 0; const seg = [];
+  for (let i = 1; i < pts.length; i++) { const l = Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]); seg.push(l); total += l; }
+  let left = total * (k * k * (3 - 2 * k));
+  ctx.save(); ctx.globalAlpha = fade; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  const trace = (w, col, wob) => {
+    ctx.strokeStyle = col; ctx.lineWidth = w; ctx.beginPath();
+    let rem = left; ctx.moveTo(pts[0][0], pts[0][1]);
+    for (let i = 1; i < pts.length && rem > 0; i++) {
+      const f = Math.min(1, rem / seg[i - 1]); rem -= seg[i - 1];
+      const [x0, y0] = pts[i - 1], x1 = x0 + (pts[i][0] - x0) * f, y1 = y0 + (pts[i][1] - y0) * f;
+      const sw = Math.sin(time / 600 + i) * 0.12 * wob;
+      ctx.quadraticCurveTo((x0 + x1) / 2 + 0.25 * wob * (i % 2 ? 1 : -1) + sw, (y0 + y1) / 2, x1, y1);
+    }
+    ctx.stroke();
+  };
+  trace(0.2, sc ? '#2f7d32' : '#7a6a3a', 1);
+  trace(0.11, sc ? '#5fcf4f' : '#a89a5a', 1);
+  // little paired leaves along the stalk
+  let acc = 0;
+  for (let i = 1; i < pts.length; i++) {
+    acc += seg[i - 1]; if (acc > left) break;
+    const [x, y] = pts[i], side = i % 2 ? 1 : -1, sway = Math.sin(time / 500 + i) * 0.15;
+    ctx.fillStyle = sc ? '#4fbf3f' : '#9a8a4a';
+    ctx.save(); ctx.translate(x, y + 0.2); ctx.rotate(side * (0.9 + sway));
+    ctx.beginPath(); ctx.ellipse(0, -0.14, 0.06, 0.14, 0, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+  }
+  ctx.restore();
+}
+function drawTendrils(time) {
+  const sc = S.scene; if (!sc || sc.kind !== 'beanstalk' || sc.phase !== 'grown' || sc.grow < 1 || !sc.tendrils) return;
+  ctx.save(); ctx.strokeStyle = '#6fe05a'; ctx.lineWidth = 0.055; ctx.lineCap = 'round'; ctx.shadowColor = 'rgba(0,0,0,0.5)'; ctx.shadowBlur = 3 * dpr;
+  for (const [id, dc] of sc.tendrils) {
+    const b = S.blocks.find(x => x.id === id); if (!b) continue;
+    // a vine reaching over from the stalk side and curling round the block's top corner
+    const x0 = dc < 0 ? b.c + 1 : b.c, sx = dc < 0 ? -1 : 1, y0 = b.r + 0.75;
+    ctx.beginPath(); ctx.moveTo(x0 - sx * 0.1, y0);
+    ctx.bezierCurveTo(x0 + sx * 0.15, y0 - 0.1, x0 + sx * 0.05, b.r + 0.15, x0 + sx * 0.3, b.r + 0.12);
+    const cx = x0 + sx * 0.36, cy = b.r + 0.2, wob = Math.sin(time / 700 + id) * 0.3;
+    for (let a = 0; a < 5.5; a += 0.3) ctx.lineTo(cx + Math.cos(a * sx + wob) * 0.13 * (1 - a / 7), cy - Math.sin(a + wob) * 0.13 * (1 - a / 7));
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+function drawLeafBlock(b) {
+  const k = b.sprout == null ? 1 : b.sprout, e = k < 1 ? Math.sin(k * Math.PI / 2) * (1 + 0.25 * Math.sin(k * Math.PI)) : 1;
+  ctx.save(); ctx.translate(b.c + 0.5, b.r + 0.5); ctx.scale(e * (b.flip ? -1 : 1), e); ctx.rotate(-0.5);
+  const g = ctx.createLinearGradient(-0.4, 0, 0.4, 0);
+  g.addColorStop(0, b.flash > 0 ? '#b8ff9a' : '#3fae3a'); g.addColorStop(1, b.flash > 0 ? '#d8ffc8' : '#7be05a');
+  ctx.fillStyle = g;
+  ctx.beginPath(); ctx.moveTo(-0.46, 0);
+  ctx.bezierCurveTo(-0.25, -0.42, 0.3, -0.38, 0.46, 0); ctx.bezierCurveTo(0.3, 0.38, -0.25, 0.42, -0.46, 0); ctx.fill();
+  ctx.strokeStyle = '#2a7a28'; ctx.lineWidth = 0.025;
+  ctx.beginPath(); ctx.moveTo(-0.44, 0); ctx.lineTo(0.42, 0); ctx.stroke();
+  for (const vx of [-0.2, 0, 0.2]) { ctx.beginPath(); ctx.moveTo(vx, 0); ctx.lineTo(vx + 0.12, -0.17); ctx.moveTo(vx, 0); ctx.lineTo(vx + 0.12, 0.17); ctx.stroke(); }
+  ctx.restore();
+}
+function drawBeanShape(x, y, s, rot) {
+  ctx.save(); ctx.translate(x, y); ctx.rotate(rot); ctx.scale(s, s);
+  const g = ctx.createRadialGradient(-0.04, -0.04, 0.01, 0, 0, 0.16);
+  g.addColorStop(0, '#c7f07a'); g.addColorStop(1, '#4f9a2a');
+  ctx.fillStyle = g;
+  ctx.beginPath(); ctx.ellipse(0, 0, 0.15, 0.1, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#2f6a1a'; ctx.beginPath(); ctx.ellipse(0, 0.03, 0.04, 0.02, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = 'rgba(255,255,255,0.6)'; ctx.beginPath(); ctx.ellipse(-0.05, -0.04, 0.035, 0.018, -0.4, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+}
+
 // ---------- the cat ----------
 // A rare cat block. Break it and a cat drops out, twists upright in mid-air and lands on its feet.
 // For a few turns it prowls the floor and plays with the balls coming back down: some it pats back
@@ -1258,7 +1463,7 @@ function endFever(won) {
 // end of each turn: eggs age and hatch, flamingos get out of the way of blocks and lay eggs
 function feverTurn() {
   rebuildMap();
-  if (!S.fever) { maybeStartFever(); return; }
+  if (!S.fever) { if (!S.scene) maybeStartScene(); return; }
   const F = S.fever;
   S.eggs = S.eggs.filter(e => {
     const L = F.ledges[e.li], c = Math.floor(e.x);
@@ -1456,7 +1661,8 @@ function endTurn() {
   });
   if (S.ufo && !S.ufo.leaving && --S.ufo.turns <= 0) S.ufo.leaving = true;
   catTurn();
-  if (!S.fever) maybeSpawnUfo();   // one hazard at a time
+  if (!S.fever && !S.scene) maybeSpawnUfo();   // one hazard at a time
+  beanTurn();
   feverTurn();
   resolveChainFx();
   if (S.chain && !S.blocks.some(b => b.chain && b.chain.id === S.chain.id)) S.chain = null;
@@ -1535,7 +1741,7 @@ function stepBall(o, h) {
       if (!hit.b) { Sound.play('hit', 0.9); continue; }   // a fever ledge: just bounce
       if (o.missile) { missileBlast(o, hit.b); return; }
       if (o.rocket) burst(o.x, o.y, '#ffb347', 5);
-      o.color = hit.b.bomb ? '#ffb347' : (([h, , l]) => `hsl(${h},90%,${Math.min(78, l + 22)}%)`)(blockTone(hit.b));
+      o.color = hit.b.bomb ? '#ffb347' : hit.b.leaf ? '#9cf07a' : (([h, , l]) => `hsl(${h},90%,${Math.min(78, l + 22)}%)`)(blockTone(hit.b));
       Sound.play('hit', 1 - Math.min(1, hit.b.hp / Math.max(2, S.level * 2)));
       damage(hit.b, o.power);
     }
@@ -1608,7 +1814,7 @@ function burst(x, y, color, n) {
   if (document.getElementById('status')) return;
   const old = document.getElementById('dblBtn'); if (old) old.remove();   // button from older pages
   const st = document.createElement('style');
-  st.textContent = "  #status { width:100%; max-width:var(--w,480px); display:flex; align-items:center; gap:6px; padding:0 12px 6px; min-height:34px; overflow:hidden; }\n  #chips { display:flex; gap:6px; overflow:hidden; }\n  .chip { display:flex; align-items:center; gap:5px; padding:3px 9px 3px 6px; border-radius:10px; font-size:12px; line-height:1;\n    background:#1d1636; border:1px solid #3a2f5c; color:var(--muted); white-space:nowrap; flex:0 0 auto; }\n  .chip b { font-family:'Russo One', sans-serif; font-weight:400; font-size:14px; color:var(--text); }\n  .chip small { font-size:10px; text-transform:uppercase; letter-spacing:.04em; }\n  .chip .ci { font-size:15px; }\n  #dblBtn { font-weight:400; }\n  #dblBtn.empty { opacity:.4; }\n  #dblBtn.ready { border-color:#ffd54a; color:#ffd54a; box-shadow:0 0 0 1px rgba(255,213,74,.25); }\n  #dblBtn.armed { background:#ffd54a; border-color:#ffd54a; color:#1a1300; }\n  #dblBtn.armed b { color:#1a1300; }\n  .chip.ufo { border-color:#7fdc5c; color:#9dff7a; }\n  .chip.fever { border-color:#ff7eb6; color:#ff9fc9; }\n  .chip.chain { border-color:#b47cff; color:#d6a8ff; }\n  .chip.cat { border-color:#ffc078; color:#ffd3a3; }\n  .chip.rocket { border-color:#ff7a3d; color:#ffab7a; }\n  .chip.missile { border-color:#ff5a6e; color:#ff9aa6; }\n";
+  st.textContent = "  #status { width:100%; max-width:var(--w,480px); display:flex; align-items:center; gap:6px; padding:0 12px 6px; min-height:34px; overflow:hidden; }\n  #chips { display:flex; gap:6px; overflow:hidden; }\n  .chip { display:flex; align-items:center; gap:5px; padding:3px 9px 3px 6px; border-radius:10px; font-size:12px; line-height:1;\n    background:#1d1636; border:1px solid #3a2f5c; color:var(--muted); white-space:nowrap; flex:0 0 auto; }\n  .chip b { font-family:'Russo One', sans-serif; font-weight:400; font-size:14px; color:var(--text); }\n  .chip small { font-size:10px; text-transform:uppercase; letter-spacing:.04em; }\n  .chip .ci { font-size:15px; }\n  #dblBtn { font-weight:400; }\n  #dblBtn.empty { opacity:.4; }\n  #dblBtn.ready { border-color:#ffd54a; color:#ffd54a; box-shadow:0 0 0 1px rgba(255,213,74,.25); }\n  #dblBtn.armed { background:#ffd54a; border-color:#ffd54a; color:#1a1300; }\n  #dblBtn.armed b { color:#1a1300; }\n  .chip.ufo { border-color:#7fdc5c; color:#9dff7a; }\n  .chip.fever { border-color:#ff7eb6; color:#ff9fc9; }\n  .chip.chain { border-color:#b47cff; color:#d6a8ff; }\n  .chip.cat { border-color:#ffc078; color:#ffd3a3; }\n  .chip.bean { border-color:#5fcf4f; color:#9cf07a; }\n  .chip.rocket { border-color:#ff7a3d; color:#ffab7a; }\n  .chip.missile { border-color:#ff5a6e; color:#ff9aa6; }\n";
   document.head.appendChild(st);
   document.getElementById('hud').insertAdjacentHTML('afterend', '<div id="status">\n    <button id="dblBtn" class="chip" aria-label="Double barrel: tap to arm"><span class="ci">⇈</span><span><b id="dblN">0</b> <small>Double barrel</small></span></button>\n    <span id="chips"></span>\n  </div>');
 })();
@@ -1676,6 +1882,8 @@ function draw(time) {
     ctx.fillStyle = `rgba(255,60,90,${0.12 + 0.08 * Math.sin(time / 150)})`; ctx.fillRect(0, ROWS - 1, W, 1);
   }
 
+  drawStalk(time);
+
   // lightning guides
   for (const it of S.items) {
     if (!it.kind.startsWith('zap')) continue;
@@ -1695,7 +1903,8 @@ function draw(time) {
     if (b.bomb || b.robot || b.cat) {
       ctx.fillStyle = b.bomb ? '#3a2410' : b.cat ? '#3a2a1c' : '#26344a'; ctx.fill();
       ctx.lineWidth = 0.05; ctx.strokeStyle = b.bomb ? '#ffb347' : b.cat ? '#ffc078' : '#8fd3ff'; ctx.stroke();
-    } else drawBlockBody(b, p);
+    } else if (b.leaf) drawLeafBlock(b);
+    else drawBlockBody(b, p);
     if (sq) ctx.restore();
     let [tx, ty] = b.shape === 'tri' ? polyCentroid(p) : [b.c + 0.5, b.r + 0.5];
     if (b.bomb) {
@@ -1706,6 +1915,11 @@ function draw(time) {
       ty = b.r + 0.68;
     } else if (b.cat) {
       text('🐱', b.c + 0.5, b.r + 0.3, 0.26, 'SIZE ' + EMOJI);
+      ty = b.r + 0.68;
+    } else if (b.seed) {
+      const glow = 0.5 + 0.5 * Math.sin(time / 250);
+      ctx.fillStyle = `rgba(160,255,120,${0.15 + 0.2 * glow})`; ctx.beginPath(); ctx.arc(b.c + 0.5, b.r + 0.3, 0.2, 0, Math.PI * 2); ctx.fill();
+      drawBeanShape(b.c + 0.5, b.r + 0.3, 1, -0.3);
       ty = b.r + 0.68;
     }
     const s = String(b.hp);
@@ -1720,6 +1934,8 @@ function draw(time) {
 
   // items
   for (const it of S.items) drawItem(it, time);
+  drawTendrils(time);
+  if (bean) drawBeanShape(bean.x, bean.y, 1.4, bean.rot);
   drawChain(time);
   if (ufoActive()) drawBeam(S.ufo, time);
   // portal links: a swaying energy stream with sparks flowing both ways
@@ -2166,7 +2382,7 @@ $('dblBtn').onclick = () => { if (mode === 'aim' && S.barrels > 0) { armed = !ar
 function soundLabel() { $('soundBtn').textContent = Sound.on ? '🔊 Sound: on' : '🔇 Sound: off'; }
 $('soundBtn').onclick = () => { Sound.toggle(); soundLabel(); };
 soundLabel();
-function resetRun() { folding = []; chainFx = []; floats = []; winks = []; abducted = []; rockets = []; balls = []; queue = 0; beams = []; parts = []; flashes = []; aim = null; banner = null; armed = false; }
+function resetRun() { bean = null; wither = null; folding = []; chainFx = []; floats = []; winks = []; abducted = []; rockets = []; balls = []; queue = 0; beams = []; parts = []; flashes = []; aim = null; banner = null; armed = false; }
 
 document.addEventListener('visibilitychange', () => { if (document.hidden && mode === 'run') { /* simulation simply pauses */ } });
 // iOS reports the new size late after a rotation, so measure again a moment later too
@@ -2182,6 +2398,7 @@ let statusShown = '';
 function updateStatus() {
   if (!S) return;
   const n = S.barrels || 0, chips = [];
+  if (S.scene && S.scene.kind === 'beanstalk') chips.push(['bean', '🌱', S.scene.phase === 'grown' ? S.scene.turns : '?', S.scene.phase === 'grown' ? (S.scene.turns === 1 ? 'turn' : 'turns') : 'find the bean']);
   if (S.fever) chips.push(['fever', '🦩', S.fever.turns, S.fever.turns === 1 ? 'turn' : 'turns']);
   if (S.ufo && !S.ufo.leaving) chips.push(['ufo', '🛸', S.ufo.turns, S.ufo.turns === 1 ? 'turn' : 'turns']);
   if (S.cat && !S.cat.leave) chips.push(['cat', '🐱', S.cat.turns, S.cat.turns === 1 ? 'turn' : 'turns']);
@@ -2258,6 +2475,7 @@ function frame(t) {
     if (S.ufo && S.ufo.gulp > 0) S.ufo.gulp -= dt;
     updateFlamingos(dt);
     updateCat(dt);
+    updateBean(dt);
     for (const it of S.items) if (it.born != null && it.born < 1) it.born = Math.min(1, it.born + dt * 3);
     winks = winks.filter(w => {
       const before = w.t; w.t -= dt;
@@ -2273,8 +2491,9 @@ function frame(t) {
 }
 
 if (!load()) newGame();
-// testing: add ?fever to the address to start Flamingo Fever straight away
-if (/[?&]fever\b/.test(location.search) && !S.fever && mode === 'aim') { rebuildMap(); startFever(); save(); }
+// testing: add ?fever or ?beanstalk to the address to start that scene straight away
+if (/[?&]fever\b/.test(location.search) && !S.fever && mode === 'aim') { rebuildMap(); startScene('fever'); save(); }
+if (/[?&]beanstalk\b/.test(location.search) && !S.scene && mode === 'aim') { rebuildMap(); startScene('beanstalk'); save(); }
 rebuildMap();
 resize();
 updateHud();
