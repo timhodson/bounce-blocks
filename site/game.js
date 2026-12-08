@@ -1000,27 +1000,44 @@ function updateCat(dt) {
     return;
   }
   if (k.land > 0) k.land -= dt;
-  if (k.leave) { k.x += k.dir * 2.6 * dt; if (k.x < -1.5 || k.x > W + 1.5) S.cat = null; return; }
+  // facing turns smoothly (the drawing squeezes through side-on as it turns round)
+  if (k.face == null) k.face = k.dir;
+  k.face += Math.max(-dt * 7, Math.min(dt * 7, k.dir - k.face));
+  k.vx = k.vx || 0;
+  k.step = (k.step || 0) + dt * (2 + Math.abs(k.vx) * 7);   // leg cycle follows speed
+  const ease = want => { k.vx += (want - k.vx) * Math.min(1, dt * 6); };
+  if (k.leave) {
+    ease(k.dir * 2.6); if (Math.abs(k.face - k.dir) < 0.3) k.x += k.vx * dt;
+    if (k.x < -1.5 || k.x > W + 1.5) S.cat = null;
+    return;
+  }
   if (k.state === 'pounce') {
-    const e = Math.min(1, k.t / 0.35); k.x = k.px + (k.tx - k.px) * e;
+    const u = Math.min(1, k.t / 0.35), e = u * u * (3 - 2 * u); k.x = k.px + (k.tx - k.px) * e; k.vx = 0;
     if (e >= 1) { k.state = 'sit'; k.t = 0; k.sitT = 0.8; }
     return;
   }
-  if (k.state === 'pat') { if (k.t > 0.3) { k.state = 'walk'; k.t = 0; } return; }
-  if (k.state === 'sit') { if ((k.sitT -= dt) <= 0) { k.state = 'walk'; k.t = 0; } return; }
+  if (k.state === 'pat') { ease(0); k.x += k.vx * dt; if (k.t > 0.3) { k.state = 'walk'; k.t = 0; } return; }
+  if (k.state === 'sit') { ease(0); k.x += k.vx * dt; if ((k.sitT -= dt) <= 0) { k.state = 'walk'; k.t = 0; } return; }
   // walking: chase the nearest ball that is coming down, otherwise wander and now and then sit
   let tgt = null, bd = Infinity;
   if (mode === 'run') for (const o of balls) if (o.vy > 0 && o.y > FLOOR - 5) { const d = Math.abs(o.x - k.x) + (FLOOR - o.y) * 0.3; if (d < bd) { bd = d; tgt = o; } }
+  let want;
   if (tgt) {
-    const dx = tgt.x - k.x; k.dir = Math.sign(dx) || k.dir;
-    k.x += Math.sign(dx) * Math.min(Math.abs(dx), 2.4 * dt); k.run = true;
+    // chase, but don't flip round for a ball almost straight overhead; slow down on arrival
+    const dx = tgt.x - k.x;
+    if (Math.abs(dx) > 0.2) k.dir = Math.sign(dx);
+    want = Math.abs(dx) < 0.1 ? 0 : Math.sign(dx) * Math.min(2.4, Math.abs(dx) * 5);
+    k.run = true;
   } else {
     k.run = false;
-    k.x += k.dir * 0.45 * dt;
-    if (k.x < 0.5 || k.x > W - 0.5) k.dir = -k.dir;
+    if ((k.x < 0.6 && k.dir < 0) || (k.x > W - 0.6 && k.dir > 0)) k.dir = -k.dir;
+    want = k.dir * 0.45;
     if (chance(dt * 0.25)) { k.state = 'sit'; k.sitT = 1.5 + Math.random() * 2.5; }
   }
-  k.x = Math.max(0.4, Math.min(W - 0.4, k.x));
+  // no walking backwards: hold still while turning round
+  if (Math.abs(k.face - k.dir) > 0.6) want = 0;
+  ease(want);
+  k.x = Math.max(0.4, Math.min(W - 0.4, k.x + k.vx * dt));
 }
 function catTurn() {
   const k = S.cat; if (!k) return;
@@ -1041,9 +1058,10 @@ function drawCat(time) {
   if (k.land > 0) sq = Math.sin(k.land / 0.25 * Math.PI) * 0.25;
   if (k.state === 'pounce') lift = Math.sin(Math.min(1, k.t / 0.35) * Math.PI) * 0.55;
   const sit = k.state === 'sit' && !k.fall && !k.leave;
-  const walk = !k.fall && !sit && k.state !== 'pounce';
-  const ph = (k.anim || 0) * (k.run || k.leave ? 16 : 8);
-  ctx.save(); ctx.translate(x, y - lift); ctx.rotate(rot * (k.dir || 1)); ctx.scale(1.4 * (k.dir || 1) * (1 + sq * 0.6), 1.4 * (1 - sq));
+  const walk = !k.fall && !sit && k.state !== 'pounce' && Math.abs(k.vx || 0) > 0.03;
+  const ph = (k.step || 0) * 4;
+  const face = k.face ?? (k.dir || 1), fs = Math.sign(face) || 1, fw = Math.max(0.25, Math.abs(face));
+  ctx.save(); ctx.translate(x, y - lift); ctx.rotate(rot * fs); ctx.scale(1.4 * fs * fw * (1 + sq * 0.6), 1.4 * (1 - sq));
   ctx.lineCap = 'round'; ctx.lineJoin = 'round';
   // shadow
   if (!k.fall) { ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.beginPath(); ctx.ellipse(0, -0.01 + lift, 0.3, 0.035, 0, 0, Math.PI * 2); ctx.fill(); }
@@ -1092,7 +1110,7 @@ function drawCat(time) {
   for (const wy of [0.03, 0.05]) { ctx.beginPath(); ctx.moveTo(hx + 0.1, hy + wy); ctx.lineTo(hx + 0.22, hy + wy - 0.02 + (wy - 0.04)); ctx.stroke(); }
   ctx.restore();
   // a caught ball held under a paw while it sits
-  if (sit && k.held) { ctx.fillStyle = '#ffc078'; ctx.beginPath(); ctx.arc(x + (k.dir || 1) * 0.42, FLOOR - R, R, 0, Math.PI * 2); ctx.fill(); }
+  if (sit && k.held) { ctx.fillStyle = '#ffc078'; ctx.beginPath(); ctx.arc(x + fs * 0.42, FLOOR - R, R, 0, Math.PI * 2); ctx.fill(); }
   if (!k.fall && !k.leave && k.held) text(`${k.held} caught`, x, FLOOR - 0.95, 0.16, LABEL, '#ffc078');
 }
 
@@ -1479,7 +1497,7 @@ function tick(dt) {
           color: doubleShot ? '#ffd54a' : undefined });
         const nb = balls[balls.length - 1];
         if (special && side !== 1) {
-          if (special === 'rocket') { nb.spiral = 0; nb.sOff = 0; nb.rocket = true; nb.power = rocketPower(); nb.color = '#ff7a3d'; st('rockets'); Sound.play('rocket'); }
+          if (special === 'rocket') { nb.spiral = 0; nb.rocket = true; nb.power = rocketPower(); nb.color = '#ff7a3d'; st('rockets'); Sound.play('rocket'); }
           else { nb.missile = true; nb.color = '#e8e8f0'; st('missiles'); Sound.play('rocket'); }
         }
       }
@@ -1488,7 +1506,8 @@ function tick(dt) {
   const steps = Math.ceil(SPEED * dt / (R * 0.5));
   const h = dt / steps;
   for (const o of balls) {
-    (o.trail ||= []).push(o.x, o.y); if (o.trail.length > 12) o.trail.splice(0, 2);
+    const tp = o.spiral != null ? rocketPos(o) : [o.x, o.y];
+    (o.trail ||= []).push(tp[0], tp[1]); if (o.trail.length > 12) o.trail.splice(0, 2);
     for (let s = 0; s < steps && !o.dead && !o.done; s++) stepBall(o, h);
   }
   balls = balls.filter(o => !o.dead && !o.done);
@@ -1500,13 +1519,7 @@ function tick(dt) {
 function stepBall(o, h) {
   if (o.missile) steerMissile(o, h);
   o.x += o.vx * h; o.y += o.vy * h;
-  if (o.spiral != null) {
-    // rockets corkscrew around their path so they stand out from the stream
-    o.spiral += h * 14;
-    const off = 0.28 * Math.sin(o.spiral), d = off - o.sOff, sp = Math.hypot(o.vx, o.vy) || 1;
-    o.x += -o.vy / sp * d; o.y += o.vx / sp * d; o.sOff = off;
-    if (o.x < R) o.x = R; if (o.x > W - R) o.x = W - R;
-  }
+  if (o.spiral != null) o.spiral += h * 14;   // rockets are drawn corkscrewing around their path (see rocketPos)
   if (o.x < R) { o.x = R; o.vx = Math.abs(o.vx); }
   if (o.x > W - R) { o.x = W - R; o.vx = -Math.abs(o.vx); }
   if (o.y < R) { o.y = R; o.vy = Math.abs(o.vy); }
@@ -1808,11 +1821,17 @@ function draw(time) {
   if (banner) drawBanner();
 }
 
+// where a rocket is drawn: swung to the side of its real path, kept inside the walls
+function rocketPos(o) {
+  const sp = Math.hypot(o.vx, o.vy) || 1, off = 0.28 * Math.sin(o.spiral);
+  return [Math.max(R, Math.min(W - R, o.x - o.vy / sp * off)), o.y + o.vx / sp * off];
+}
 // rocket balls: a red rocket with a flickering flame; missiles: a grey body, red nose and fins
 function drawRocket(o, time) {
   const a = Math.atan2(o.vy, o.vx), m = o.missile;
   const depth = o.spiral != null ? 1 + 0.22 * Math.cos(o.spiral) : 1;
-  ctx.save(); ctx.translate(o.x, o.y); ctx.rotate(a); ctx.scale(1.6 * depth, 1.6 * depth);
+  const [px, py] = o.spiral != null ? rocketPos(o) : [o.x, o.y];
+  ctx.save(); ctx.translate(px, py); ctx.rotate(a); ctx.scale(1.6 * depth, 1.6 * depth);
   const fl = 0.16 + 0.08 * Math.sin(time / 25 + o.x * 9);
   const g = ctx.createLinearGradient(-0.12 - fl, 0, -0.1, 0);
   g.addColorStop(0, 'rgba(255,80,20,0)'); g.addColorStop(0.5, '#ff7a1a'); g.addColorStop(1, '#fff2a8');
