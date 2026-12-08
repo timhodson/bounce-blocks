@@ -1342,7 +1342,7 @@ function startMoon() {
   do { slot = -Math.PI - 0.35 + Math.random() * (Math.PI + 0.7); }
   while (S.lastSlot != null && Math.abs(slot - S.lastSlot) < 1.0 && ++tries < 50);
   S.lastSlot = slot;
-  S.scene = { kind: 'moon', c0, r0, side, slot };
+  S.scene = { kind: 'moon', c0, r0, side, slot, seed: 1 + (Math.random() * 1e6 | 0) };   // seed: a different surface each time
   // shove the blocks (and specials) in its rows across; those forced off the far side are doomed
   const doomed = [];
   for (const b of [...S.blocks]) {
@@ -1428,6 +1428,180 @@ function moonTurn() {
 }
 function moonOver() { const m = moon(); return m && m.r0 + 2 >= ROWS; }
 function moonTurnsLeft() { const m = moon(); return m ? Math.max(0, ROWS - 3 - m.r0) : 0; }
+// ---- Doom Orb pixel art ----
+// The surface is a flat map (longitude × latitude) of materials, generated once per orb. Each frame
+// it is wrapped onto a sphere at low resolution, lit from the top left and posterised with a little
+// dithering, so everything on it bends round the curve. Structures on the north pole poke out above.
+const ORB_PX = 20, ORB_N = 84, TW = 96, TH = 48;   // pixels per cell, canvas size, map size
+const ORB_COL = [
+  [138, 130, 136], [92, 84, 94], [182, 174, 176],            // 0 rock, 1 crater floor, 2 crater rim
+  [200, 150, 62], [122, 85, 34], [184, 103, 58],             // 3 brass, 4 brass seam, 5 copper pipe
+  [110, 225, 215], [230, 255, 250], [255, 211, 107],          // 6 dome glass, 7 glass glint, 8 lit window
+  [59, 44, 28], [90, 95, 107], [127, 240, 255], [40, 38, 46] // 9 dark window, 10 iron, 11 power coil, 12 vent
+];
+const ORB_GLOW = new Set([8, 11]);
+let orbMap = null, orbSeed = -1, orbCv = null, orbImg = null;
+function orbRand(seed) { let s = seed >>> 0 || 1; return () => { s ^= s << 13; s ^= s >>> 17; s ^= s << 5; return ((s >>> 0) % 100000) / 100000; }; }
+function buildOrbMap(seed) {
+  const rnd = orbRand(seed * 7919 + 13), m = new Uint8Array(TW * TH);
+  const set = (x, y, v) => { if (y >= 0 && y < TH) m[((x % TW) + TW) % TW + y * TW] = v; };
+  const get = (x, y) => m[((x % TW) + TW) % TW + y * TW];
+  // rough rock: value noise picks light and dark patches
+  const g = []; for (let i = 0; i < 13 * 7; i++) g.push(rnd());
+  for (let y = 0; y < TH; y++) for (let x = 0; x < TW; x++) {
+    const gx = x / 8, gy = y / 8, ix = Math.floor(gx), iy = Math.floor(gy), fx = gx - ix, fy = gy - iy;
+    const at = (a, b) => g[(a % 12) + Math.min(6, b) * 13];
+    const n = (at(ix, iy) * (1 - fx) + at(ix + 1, iy) * fx) * (1 - fy) + (at(ix, iy + 1) * (1 - fx) + at(ix + 1, iy + 1) * fx) * fy;
+    m[x + y * TW] = n < 0.22 ? 1 : n > 0.8 ? 2 : 0;
+  }
+  // craters (wider in longitude near the poles, so they stay round on the sphere)
+  for (let k = 0; k < 14; k++) {
+    const x0 = rnd() * TW, y0 = 4 + rnd() * (TH - 8), r = 1.5 + rnd() * 3, sq = 1 / Math.max(0.3, Math.cos((y0 / TH - 0.5) * Math.PI));
+    for (let y = Math.floor(y0 - r - 1); y <= y0 + r + 1; y++) for (let x = Math.floor(x0 - r * sq - 1); x <= x0 + r * sq + 1; x++) {
+      const d = Math.hypot((x - x0) / sq, y - y0);
+      if (d < r - 0.6) set(x, y, 1); else if (d < r + 0.4) set(x, y, 2);
+    }
+  }
+  // brass belt round the equator: riveted plates and rows of windows
+  const e0 = TH / 2 - 4;
+  for (let x = 0; x < TW; x++) for (let y = e0; y < e0 + 8; y++) {
+    const edge = y === e0 || y === e0 + 7, seam = x % 8 === 0;
+    let v = edge || seam ? 4 : 3;
+    if ((y === e0 + 3 || y === e0 + 4) && x % 3 === 1 && !seam) v = rnd() < 0.7 ? 8 : 9;
+    set(x, y, v);
+  }
+  // copper pipes running round at two latitudes, with joints
+  for (const py of [e0 - 6, e0 + 13]) for (let x = 0; x < TW; x++) set(x, py, x % 12 === 0 ? 4 : 5);
+  // glass domes (habitats and greenhouses), with an iron rim and a glint
+  const domes = [];
+  for (let k = 0; k < 7; k++) {
+    const x0 = Math.floor(rnd() * TW), north = k % 2 === 0, y0 = north ? 8 + Math.floor(rnd() * 6) : TH - 9 - Math.floor(rnd() * 6), r = 3 + Math.floor(rnd() * 2);
+    domes.push([x0, y0]);
+    for (let y = y0 - r - 1; y <= y0 + r + 1; y++) for (let x = x0 - r - 2; x <= x0 + r + 2; x++) {
+      const d = Math.hypot((x - x0) / 1.3, y - y0);
+      if (d <= r) set(x, y, 6); else if (d <= r + 0.9) set(x, y, 10);
+    }
+    set(x0 - 1, y0 - 1, 7);
+    // a pipe from each dome down (or up) to the nearest copper ring
+    const ty = north ? e0 - 6 : e0 + 13;
+    for (let y = Math.min(y0, ty); y <= Math.max(y0, ty); y++) if (get(x0, y) !== 6 && get(x0, y) !== 7) set(x0, y, 5);
+  }
+  // little settlements: clusters of lit windows in the rock
+  for (let k = 0; k < 9; k++) {
+    const x0 = Math.floor(rnd() * TW), y0 = 5 + Math.floor(rnd() * (TH - 10));
+    if (Math.abs(y0 - TH / 2) < 7) continue;
+    for (let j = 0; j < 4; j++) { const x = x0 + j * 2, y = y0 + (j % 2); set(x, y, 10); set(x, y - 1, rnd() < 0.75 ? 8 : 9); set(x + 1, y, 10); }
+  }
+  // power plants on the belt: iron housing round a glowing coil that feeds the death ray
+  for (let k = 0; k < 3; k++) {
+    const x0 = Math.floor(k * TW / 3 + rnd() * 10);
+    for (let y = e0 - 3; y <= e0 + 10; y++) for (let x = x0 - 3; x <= x0 + 3; x++) set(x, y, Math.abs(x - x0) <= 1 && y > e0 - 2 && y < e0 + 9 ? 11 : 10);
+  }
+  // gears set into the rock
+  for (let k = 0; k < 3; k++) {
+    const x0 = rnd() * TW, y0 = k % 2 ? 6 + rnd() * 4 : TH - 7 - rnd() * 4, r = 2.6;
+    for (let y = Math.floor(y0 - 4); y <= y0 + 4; y++) for (let x = Math.floor(x0 - 5); x <= x0 + 5; x++) {
+      const dx = (x - x0) / 1.3, dy = y - y0, d = Math.hypot(dx, dy), a = Math.atan2(dy, dx);
+      const tooth = Math.cos(a * 8) > 0.3 ? 1 : 0;
+      if (d < 1) set(x, y, 3); else if (d < r) set(x, y, d < 1.8 ? 12 : 10); else if (d < r + tooth) set(x, y, 10);
+    }
+  }
+  // steam vents
+  for (let k = 0; k < 10; k++) set(Math.floor(rnd() * TW), 3 + Math.floor(rnd() * (TH - 6)), 12);
+  return m;
+}
+const BAYER = [0, 0.5, 0.75, 0.25];
+function renderOrb(m, time) {
+  if (!orbCv) { orbCv = document.createElement('canvas'); orbCv.width = orbCv.height = ORB_N; orbImg = orbCv.getContext('2d').createImageData(ORB_N, ORB_N); }
+  const seed = m ? m.seed || 1 : orbSeed;
+  if (!orbMap || seed !== orbSeed) { orbMap = buildOrbMap(seed); orbSeed = seed; }
+  const d = orbImg.data; d.fill(0);
+  const R = MOON_R * ORB_PX, c = ORB_N / 2, rot = time / 7000;
+  const L = [-0.5, -0.62, 0.6], ll = Math.hypot(...L);
+  const charge = moonEntry && !moonEntry.fired ? 1 : 0;
+  const coil = 0.85 + 0.15 * Math.sin(time / 120) + charge * 0.4;
+  const blink = Math.floor(time / 700);
+  for (let py = 0; py < ORB_N; py++) for (let px = 0; px < ORB_N; px++) {
+    const x = (px + 0.5 - c) / R, y = (py + 0.5 - c) / R, rr = x * x + y * y;
+    if (rr > 1) continue;
+    const z = Math.sqrt(1 - rr);
+    const lon = Math.atan2(x, z) + rot, lat = Math.asin(y);
+    const tx = Math.floor(((lon / (2 * Math.PI)) % 1 + 1) % 1 * TW), ty = Math.min(TH - 1, Math.floor((lat / Math.PI + 0.5) * TH));
+    let mat = orbMap[tx + ty * TW];
+    if (mat === 8 && ((tx * 7 + ty * 3 + blink) % 11) === 0) mat = 9;   // windows flick on and off
+    const col = ORB_COL[mat];
+    let r, g2, b;
+    if (ORB_GLOW.has(mat)) {
+      const k = mat === 11 ? coil : 1;
+      r = col[0] * k; g2 = col[1] * k; b = col[2] * k;
+    } else {
+      let sh = Math.max(0, (x * L[0] + y * L[1] + z * L[2]) / ll);
+      sh = 0.34 + 0.8 * sh;
+      sh = Math.floor(sh * 5 + BAYER[(px & 1) + 2 * (py & 1)]) / 5;   // posterise with 2x2 dithering
+      r = col[0] * sh; g2 = col[1] * sh; b = col[2] * sh;
+      if (rr > 0.86) { r *= 0.7; g2 *= 0.7; b *= 0.78; }            // dark outline ring
+    }
+    const i = (px + py * ORB_N) * 4;
+    d[i] = Math.min(255, r); d[i + 1] = Math.min(255, g2); d[i + 2] = Math.min(255, b); d[i + 3] = 255;
+  }
+  const put = (px, py, rgb) => { if (px < 0 || py < 0 || px >= ORB_N || py >= ORB_N) return; const i = (px + py * ORB_N) * 4; d[i] = rgb[0]; d[i + 1] = rgb[1]; d[i + 2] = rgb[2]; d[i + 3] = 255; };
+  const rect = (x0, y0, w, h, rgb) => { for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) put(x, y, rgb); };
+  // structures on the north pole: smokestacks, a lattice power mast and a dish-less antenna.
+  // Anything that would sit over the slot is left out so the slot stays clear.
+  const top = Math.round(c - R), slotA = m ? m.slot : 99;
+  const clearOf = dx => { const a = Math.atan2(-R, dx); let da = a - slotA; while (da > Math.PI) da -= 2 * Math.PI; while (da < -Math.PI) da += 2 * Math.PI; return Math.abs(da) > SLOT_HALF + 0.25; };
+  const IRON = [90, 95, 107], IRON_D = [52, 55, 64], BRASS = [200, 150, 62], STEAM = [205, 205, 215];
+  for (const [dx, h] of [[-9, 6], [-5, 8]]) {
+    if (!clearOf(dx)) continue;
+    const x0 = Math.round(c + dx), base = top + Math.round(R - Math.sqrt(R * R - dx * dx)) + 2;
+    rect(x0, base - h, 3, h, IRON); rect(x0 + 2, base - h, 1, h, IRON_D); rect(x0 - 1, base - h, 5, 1, BRASS); rect(x0, base - Math.floor(h / 2), 3, 1, BRASS);
+    // steam puffs drifting up and to the side
+    for (let k = 0; k < 3; k++) {
+      const f = ((time / 1600 + k / 3 + dx * 0.07) % 1 + 1) % 1, sx = Math.round(x0 + 1 + f * 4), sy = Math.round(base - h - 2 - f * 9), s = f < 0.5 ? 2 : 1;
+      if (f < 0.9) rect(sx - (s >> 1), sy - (s >> 1), s + 1, s, STEAM);
+    }
+  }
+  if (clearOf(6)) {
+    // lattice mast with a crackling orb that powers the death ray
+    const x0 = Math.round(c + 6), base = top + Math.round(R - Math.sqrt(R * R - 36)) + 2, h = 11;
+    for (let y = 0; y < h; y++) { const w = Math.max(1, Math.round((h - y) / 3)); put(x0 - w, base - y, IRON); put(x0 + w, base - y, IRON); if (y % 3 === 0) for (let x = -w; x <= w; x++) put(x0 + x, base - y, IRON_D); }
+    const glow = 0.8 + 0.2 * Math.sin(time / 90) + charge * 0.3, G = [Math.min(255, 150 * glow), Math.min(255, 245 * glow), 255];
+    rect(x0 - 1, base - h - 2, 3, 3, G); put(x0, base - h - 3, G); put(x0 - 2, base - h - 1, G); put(x0 + 2, base - h - 1, G);
+    if (Math.random() < 0.25 + charge * 0.5) { const a = Math.random() * Math.PI; for (let k = 2; k < 5; k++) put(Math.round(x0 + Math.cos(a) * k), Math.round(base - h - 1 - Math.sin(a) * k), [220, 255, 255]); }
+  }
+  if (clearOf(-1)) {
+    const x0 = Math.round(c - 1), base = top + 2;
+    rect(x0, base - 5, 1, 5, IRON_D); put(x0, base - 6, (Math.floor(time / 400) % 2) ? [255, 80, 60] : [120, 30, 30]);
+  }
+  // the death-ray emitter: brass housing with a red lens, facing across the board
+  const side = m ? m.side : 1, ex = Math.round(c + side * 0.55 * ORB_PX), ey = Math.round(c + 0.35 * ORB_PX);
+  const pulse = 0.5 + 0.5 * Math.sin(time / 300) + charge * 0.5;
+  for (let y = -8; y <= 8; y++) for (let x = -8; x <= 8; x++) {
+    const dd = Math.hypot(x, y);
+    if (dd > 7.6) continue;
+    let rgb;
+    if (dd > 6.2) rgb = (Math.atan2(y, x) * 8 / Math.PI & 1) ? [122, 85, 34] : [200, 150, 62];   // riveted brass ring
+    else if (dd > 5) rgb = [30, 28, 36];
+    else { const k = 1 - dd / 5; rgb = [Math.min(255, 150 + 105 * k + 40 * pulse), Math.min(255, 30 + 200 * k * k * pulse), Math.min(255, 20 + 160 * k * k * k)]; }
+    put(ex + x, ey + y, rgb);
+  }
+  put(ex - 2, ey - 2, [255, 255, 255]); put(ex - 1, ey - 2, [255, 220, 200]);
+  // the slot: a dark gash in the rim with a glowing inside
+  if (m && !m.dying) {
+    const sp = 0.5 + 0.5 * Math.sin(time / 300);
+    for (let py = 0; py < ORB_N; py++) for (let px = 0; px < ORB_N; px++) {
+      const x = px + 0.5 - c, y = py + 0.5 - c, dd = Math.hypot(x, y);
+      if (dd > R || dd < R - 6) continue;
+      let da = Math.atan2(y, x) - m.slot; while (da > Math.PI) da -= 2 * Math.PI; while (da < -Math.PI) da += 2 * Math.PI;
+      if (Math.abs(da) > SLOT_HALF) continue;
+      const inner = dd < R - 1.5 && dd > R - 4.5 && Math.abs(da) < SLOT_HALF - 0.04;
+      put(px, py, inner ? [255, Math.round(150 + 70 * sp), Math.round(40 + 40 * sp)] : [14, 8, 6]);
+    }
+  }
+  orbCv.getContext('2d').putImageData(orbImg, 0, 0);
+  return orbCv;
+}
+
 function drawMoon(time) {
   const m = moon(), boom = moonBoom && !moonBoom.done;
   if (!m && !boom) return;
@@ -1438,35 +1612,12 @@ function drawMoon(time) {
   const halo = ctx.createRadialGradient(cx, cy, MOON_R * 0.8, cx, cy, MOON_R * 1.25);
   halo.addColorStop(0, 'rgba(255,80,60,0.25)'); halo.addColorStop(1, 'rgba(255,80,60,0)');
   ctx.fillStyle = halo; ctx.beginPath(); ctx.arc(cx, cy, MOON_R * 1.25, 0, Math.PI * 2); ctx.fill();
-  // armoured sphere
-  const g = ctx.createRadialGradient(cx - 0.5, cy - 0.6, 0.2, cx, cy, MOON_R);
-  g.addColorStop(0, '#c9cfdb'); g.addColorStop(0.55, '#6c7487'); g.addColorStop(1, '#2a2e3a');
-  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx, cy, MOON_R, 0, Math.PI * 2); ctx.fill();
-  // hex armour plates, turning slowly
-  ctx.save(); ctx.beginPath(); ctx.arc(cx, cy, MOON_R - 0.02, 0, Math.PI * 2); ctx.clip();
-  ctx.strokeStyle = 'rgba(20,24,34,0.55)'; ctx.lineWidth = 0.025;
-  const hs = 0.36, off = (time / 4000) % (hs * 1.5);
-  for (let row = -5; row <= 5; row++) for (let col = -5; col <= 5; col++) {
-    const hx = cx + col * hs * 1.5 + off, hy = cy + row * hs * 1.73 + (col % 2 ? hs * 0.87 : 0);
-    if (Math.hypot(hx - cx, hy - cy) > MOON_R + 0.3) continue;
-    ctx.beginPath();
-    for (let k = 0; k <= 6; k++) { const a = k * Math.PI / 3; const px = hx + Math.cos(a) * hs * 0.95, py = hy + Math.sin(a) * hs * 0.95; k ? ctx.lineTo(px, py) : ctx.moveTo(px, py); }
-    ctx.stroke();
-  }
-  // equator band of lights
-  for (let k = 0; k < 14; k++) {
-    const a = (k / 14) * Math.PI * 2 + time / 1500, x = cx + Math.cos(a) * MOON_R * 0.92;
-    if (Math.sin(a) < 0) continue;
-    ctx.fillStyle = (Math.floor(time / 200) + k) % 3 ? 'rgba(255,200,120,0.8)' : '#fff';
-    ctx.beginPath(); ctx.arc(x, cy + 0.15, 0.035, 0, Math.PI * 2); ctx.fill();
-  }
-  ctx.restore();
-  // the red eye, facing across the board
+  // the orb itself, drawn as pixel art (see renderOrb)
+  const img = renderOrb(m, time), half = ORB_N / ORB_PX / 2;
+  const smooth = ctx.imageSmoothingEnabled; ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(img, cx - half, cy - half, half * 2, half * 2);
+  ctx.imageSmoothingEnabled = smooth;
   const ex = cx + (m ? m.side : 1) * 0.55, ey = cy + 0.35, pulse = 0.5 + 0.5 * Math.sin(time / 300);
-  const eg = ctx.createRadialGradient(ex, ey, 0.02, ex, ey, 0.36);
-  eg.addColorStop(0, '#fff2e0'); eg.addColorStop(0.3, '#ff4a3a'); eg.addColorStop(1, 'rgba(120,0,0,0.9)');
-  ctx.fillStyle = '#1a1c24'; ctx.beginPath(); ctx.arc(ex, ey, 0.38, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = eg; ctx.beginPath(); ctx.arc(ex, ey, 0.3 + 0.03 * pulse, 0, Math.PI * 2); ctx.fill();
   // laser across the board while it blasts the blocks it pushed off
   if (moonEntry && moonEntry.beam > 0) {
     const f = moonEntry.beam / 0.5, toX = m.side > 0 ? W : 0;
@@ -1476,13 +1627,8 @@ function drawMoon(time) {
     ctx.strokeStyle = '#fff'; ctx.lineWidth = 0.07; ctx.beginPath(); ctx.moveTo(ex, ey); ctx.lineTo(toX, m.r0 + 1.5); ctx.stroke();
     ctx.globalAlpha = flick;
   }
-  // the slot: a dark gash in the rim with a pulsing orange glow inside
+  // the slot itself is drawn in renderOrb; arrows point at it
   if (m && !m.dying) {
-    const a0 = m.slot - SLOT_HALF, a1 = m.slot + SLOT_HALF;
-    ctx.lineCap = 'butt';
-    ctx.strokeStyle = '#0b0604'; ctx.lineWidth = 0.3; ctx.beginPath(); ctx.arc(cx, cy, MOON_R - 0.08, a0, a1); ctx.stroke();
-    ctx.strokeStyle = `rgba(255,${150 + 60 * pulse},40,${0.6 + 0.4 * pulse})`; ctx.lineWidth = 0.1;
-    ctx.beginPath(); ctx.arc(cx, cy, MOON_R - 0.12, a0 + 0.03, a1 - 0.03); ctx.stroke();
     // little chevrons pointing in, so it's easy to spot
     const sx = cx + Math.cos(m.slot) * (MOON_R + 0.32 + 0.06 * pulse), sy = cy + Math.sin(m.slot) * (MOON_R + 0.32 + 0.06 * pulse);
     ctx.save(); ctx.translate(sx, sy); ctx.rotate(m.slot + Math.PI);
