@@ -1112,6 +1112,25 @@ function drawStalk(time) {
   };
   trace(0.2, sc ? '#2f7d32' : '#7a6a3a', 1);
   trace(0.11, sc ? '#5fcf4f' : '#a89a5a', 1);
+  // stems from the stalk out to each bean leaf, growing as the leaf sprouts
+  if (sc && sc.grow >= 1) {
+    for (const b of S.blocks) {
+      if (!b.leaf) continue;
+      const lx = b.c + 0.5, ly = b.r + 0.5;
+      let best = null, bd = Infinity;
+      for (let i = 1; i < pts.length - 1; i++) { const d = Math.hypot(pts[i][0] - lx, pts[i][1] - ly); if (d < bd) { bd = d; best = pts[i]; } }
+      if (!best || bd > 2.6) continue;   // drifted too far from the stalk
+      const g = b.sprout == null ? 1 : b.sprout;
+      const dx = lx - best[0], dy = ly - best[1], d = Math.hypot(dx, dy) || 1;
+      // stop at the leaf's near edge; bow the stem upwards a little
+      const ex = best[0] + dx * (1 - 0.32 / d) * g, ey = best[1] + dy * (1 - 0.32 / d) * g;
+      const mx = (best[0] + ex) / 2 - dy / d * 0.12, my = (best[1] + ey) / 2 - 0.15 + dx / d * 0.05;
+      ctx.strokeStyle = '#2f7d32'; ctx.lineWidth = 0.08;
+      ctx.beginPath(); ctx.moveTo(best[0], best[1]); ctx.quadraticCurveTo(mx, my, ex, ey); ctx.stroke();
+      ctx.strokeStyle = '#5fcf4f'; ctx.lineWidth = 0.04;
+      ctx.beginPath(); ctx.moveTo(best[0], best[1]); ctx.quadraticCurveTo(mx, my, ex, ey); ctx.stroke();
+    }
+  }
   // little paired leaves along the stalk
   let acc = 0;
   for (let i = 1; i < pts.length; i++) {
