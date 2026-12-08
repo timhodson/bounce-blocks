@@ -55,7 +55,7 @@ const STAT_DEFS = [
   ['blocks', 'Blocks destroyed'], ['damage', 'Damage dealt'], ['bestShot', 'Most blocks in one shot'],
   ['clears', 'Board clears'], ['bombs', 'Bombs set off'], ['zaps', 'Lightning strikes'],
   ['portals', 'Portal trips'], ['robots', 'Robots built'], ['ufos', 'UFOs shot down'],
-  ['stolen', 'Balls stolen by UFOs'], ['chains', 'Chain reactions'], ['flamingos', 'Flamingos chased off'], ['eggs', 'Eggs cracked'], ['eaten', 'Balls eaten by flamingos'], ['rockets', 'Rocket balls fired'], ['missiles', 'Missiles fired'], ['beanstalks', 'Beanstalks grown'], ['leaves', 'Bean leaves cleared'], ['cats', 'Cats freed'], ['pats', 'Balls patted by cats'], ['caught', 'Balls caught by cats'], ['time', 'Time played'],
+  ['stolen', 'Balls stolen by UFOs'], ['chains', 'Chain reactions'], ['flamingos', 'Flamingos chased off'], ['eggs', 'Eggs cracked'], ['eaten', 'Balls eaten by flamingos'], ['rockets', 'Rocket balls fired'], ['missiles', 'Missiles fired'], ['beanstalks', 'Beanstalks grown'], ['leaves', 'Bean leaves cleared'], ['goldeggs', 'Golden eggs'], ['cats', 'Cats freed'], ['pats', 'Balls patted by cats'], ['caught', 'Balls caught by cats'], ['time', 'Time played'],
 ];
 let shotBlocks = 0;
 function st(key, n = 1) { if (S && S.stats) S.stats[key] = (S.stats[key] || 0) + n; }
@@ -321,6 +321,7 @@ const Sound = (() => {
     pounce: () => ready('pounce', 80) && (noise(0.2, { f: 800, f2: 2400, q: 1, vol: 0.12 }), tone(300, 0.12, { f2: 160, vol: 0.12, when: 0.18 })),
     pat: () => ready('pat', 50) && (tone(520, 0.05, { f2: 760, type: 'triangle', vol: 0.12 }), noise(0.03, { f: 2500, vol: 0.06 })),
     catland: () => noise(0.1, { f: 400, type: 'lowpass', vol: 0.2 }),
+    goldegg: () => notes([784, 988, 1175, 1568, 1976], 0.08, { type: 'triangle', vol: 0.1, dur: 0.22 }),
     grow: () => { for (let i = 0; i < 8; i++) tone(220 * Math.pow(1.12, i), 0.18, { type: 'triangle', vol: 0.07, when: i * 0.17 }); noise(1.4, { f: 300, f2: 1200, q: 2, vol: 0.06 }); },
     stomp: () => ready('stomp', 60) && (noise(0.12, { f: 320, type: 'lowpass', vol: 0.25 }), tone(95, 0.12, { f2: 45, vol: 0.22 })),
     over: () => ready(null, 0, true) && notes([523, 392, 330, 262], 0.22, { type: 'triangle', vol: 0.13, dur: 0.3 }),
@@ -472,7 +473,7 @@ function destroy(b) {
   if (b.robot) spawnRobot(b);
   if (b.cat) spawnCat(b);
   if (b.seed) dropSeed(b);
-  if (b.leaf) { st('leaves'); burst(b.c + 0.5, b.r + 0.5, '#7be05a', 10); }
+  if (b.leaf) { st('leaves'); burst(b.c + 0.5, b.r + 0.5, '#7be05a', 10); checkGoldenEgg(); }
   if (b.chain && S.chain && b.chain.id === S.chain.id) chainStep(b);
   if (S.blocks.length === 0 && mode === 'run' && !clearedThisTurn) boardCleared();
   burst(b.c + 0.5, b.r + 0.5, b.bomb ? '#ffb347' : colorFor(b), b.bomb ? 26 : 12);
@@ -979,29 +980,34 @@ function startScene(kind) {
 // nearer side and sprouts: a beanstalk winds up through the gaps (balls pass straight through it),
 // wiping out black holes and lightning in its way and wrapping tendrils round some blocks. Bean leaves
 // sprout into the empty spaces beside it: 20-point obstacles you have to clear to reach what's behind.
-// It keeps sprouting leaves for 4 turns, then withers.
-const BEAN_TURNS = 4, LEAF_HP = 20, GROW_TIME = 1.6;
-let bean = null, wither = null;   // falling bean and withering stalk: animation only
+// Each stalk carries seed pods: hit one and its bean drops and sprouts another stalk (up to 3).
+// Clear every leaf and a golden goose egg drops from the top of a stalk, smashing every block below it.
+// Otherwise it keeps sprouting leaves for 4 turns, then withers.
+const BEAN_TURNS = 4, LEAF_HP = 20, GROW_TIME = 1.6, MAX_STALKS = 3, POD_R = 0.24;
+let beans = [], wither = null, goldEgg = null;   // falling beans, withering stalks, falling egg: animation only
 function startBeanstalk() {
   const row = S.blocks.filter(b => b.r === 0 && !b.chain && !b.bomb && !b.robot && !b.cat);
   const b = row.length ? row[rnd(row.length)] : S.blocks.filter(x => !x.chain)[0];
   if (!b) return;
   b.seed = true; delete b.o; b.shape = 'sq';
-  S.scene = { kind: 'beanstalk', phase: 'seed', turns: BEAN_TURNS };
+  S.scene = { kind: 'beanstalk', phase: 'seed', turns: BEAN_TURNS, stalks: [] };
   Sound.play('fever');
   banner = { t: 0, life: 3, title: 'MAGIC BEAN!', sub: 'Break the bean block to see what grows', hue: 110 };
 }
+function beanScene() { const sc = S.scene; if (!sc || sc.kind !== 'beanstalk') return null;
+  if (!sc.stalks) sc.stalks = sc.path ? [{ col: sc.side, path: sc.path, grow: 1, tendrils: sc.tendrils || [], pods: [] }] : [];   // older saves
+  return sc; }
 function addBlock(b) { b.poly = blockPoly(b); S.blocks.push(b); cellMap.set(b.r * COLS + b.c, b); }
 function dropSeed(b) {
-  const sc = S.scene; if (!sc || sc.kind !== 'beanstalk') return;
-  sc.phase = 'falling';
-  sc.side = b.c + 0.5 < W / 2 ? 0 : COLS - 1;
-  bean = { x: b.c + 0.5, y: b.r + 0.5, vy: 0, vx: 0, rot: 0, rolling: false };
+  const sc = beanScene(); if (!sc) return;
+  const col = b.c + 0.5 < W / 2 ? 0 : COLS - 1;
+  beans.push({ x: b.c + 0.5, y: b.r + 0.5, vy: 0, rot: 0, col, roll: true });
+  if (sc.phase === 'seed') sc.phase = 'falling';
   Sound.play('reveal');
 }
-// the stalk's route: from the floor in its side column up to the top, stepping sideways into gaps
-function stalkPath(side) {
-  const path = []; let c = side;
+// the stalk's route: from the floor in its column up to the top, stepping sideways into gaps
+function stalkPath(col) {
+  const path = []; let c = col;
   for (let r = ROWS - 1; r >= 0; r--) {
     if (blockAt(c, r) && !blockAt(c, r).leaf) {
       const opts = [c - 1, c + 1].filter(x => x >= 0 && x < COLS && !blockAt(x, r));
@@ -1011,17 +1017,18 @@ function stalkPath(side) {
   }
   return path;
 }
-function clearStalkWay(sc) {
-  const on = new Set(sc.path.map(([c, r]) => r * COLS + c));
+function clearStalkWay(st1) {
+  const on = new Set(st1.path.map(([c, r]) => r * COLS + c));
   S.items = S.items.filter(it => {
     if (!on.has(it.r * COLS + it.c) || !(it.kind === 'hole' || it.kind.startsWith('zap'))) return true;
     burst(it.c + 0.5, it.r + 0.5, it.kind === 'hole' ? '#6b3cff' : '#7fdcff', 14); Sound.play('wink');
     return false;
   });
 }
-function sproutLeaves(sc, n) {
-  const on = new Set(sc.path.map(([c, r]) => r * COLS + c)), spots = [];
-  for (const [c, r] of sc.path) for (const [dc, dr] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
+function sproutLeaves(st1, n) {
+  const on = new Set(), spots = [];
+  for (const k of beanScene().stalks) for (const [c, r] of k.path || []) on.add(r * COLS + c);
+  for (const [c, r] of st1.path) for (const [dc, dr] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
     const x = c + dc, y = r + dr;
     if (x < 0 || x >= COLS || y < 0 || y > ROWS - 3 || on.has(y * COLS + x) || blockAt(x, y)) continue;
     if (S.items.some(it => it.c === x && it.r === y)) continue;
@@ -1032,58 +1039,136 @@ function sproutLeaves(sc, n) {
     addBlock({ id: S.nextId++, c: x, r: y, hp: LEAF_HP, shape: 'sq', leaf: true, sprout: 0, flip: chance(0.5) });
   }
 }
-function pickTendrils(sc) {
+function pickTendrils(st1) {
   const near = [];
-  for (const [c, r] of sc.path) for (const dc of [-1, 1]) { const b = blockAt(c + dc, r); if (b && !b.leaf) near.push([b.id, dc]); }
-  sc.tendrils = near.filter(() => chance(0.5)).slice(0, 5);
+  for (const [c, r] of st1.path) for (const dc of [-1, 1]) { const b = blockAt(c + dc, r); if (b && !b.leaf) near.push([b.id, dc]); }
+  st1.tendrils = near.filter(() => chance(0.5)).slice(0, 4);
 }
-function growStalk() {
-  const sc = S.scene;
+// seed pods hang off a stalk part way up, on alternate sides
+function addPods(st1) {
+  st1.pods = [];
+  if (beanScene().stalks.length >= MAX_STALKS) return;
+  const idx = [...Array(ROWS - 3).keys()].map(i => i + 2).sort(() => Math.random() - 0.5).slice(0, 2);
+  idx.forEach((i, k) => st1.pods.push({ id: S.nextId++, i, s: k % 2 ? 1 : -1 }));
+}
+function podPos(st1, pod) {
+  const [c, r] = st1.path[pod.i];
+  return [Math.max(0.25, Math.min(W - 0.25, c + 0.5 + pod.s * 0.32)), r + 0.62];
+}
+function growStalk(col) {
+  const sc = beanScene();
   rebuildMap();
-  sc.phase = 'grown'; sc.grow = 0; sc.path = stalkPath(sc.side);
+  const st1 = { col, path: stalkPath(col), grow: 0, tendrils: [], pods: [] };
+  sc.stalks.push(st1); sc.phase = 'grown';
   st('beanstalks'); Sound.play('grow');
-  banner = { t: 0, life: 2.6, title: 'BEANSTALK!', sub: `Bean leaves take ${LEAF_HP} hits to clear`, hue: 110 };
+  if (sc.stalks.length === 1) banner = { t: 0, life: 2.6, title: 'BEANSTALK!', sub: `Clear every leaf for a golden egg`, hue: 110 };
+  else floatText(col + 0.5, FLOOR - 1.2, 'Another beanstalk!', '#9cf07a');
+  return st1;
 }
-function updateBean(dt) {
-  const sc = S.scene;
-  if (wither && (wither.t -= dt) <= 0) wither = null;
-  for (const b of S.blocks) if (b.leaf && b.sprout != null && b.sprout < 1) b.sprout = Math.min(1, b.sprout + dt * 3);
-  if (!sc || sc.kind !== 'beanstalk') return;
-  if (sc.phase === 'falling' && bean) {
-    if (!bean.rolling) {
-      bean.vy += 20 * dt; bean.y += bean.vy * dt; bean.rot += dt * 6;
-      if (bean.y >= FLOOR - 0.1) { bean.y = FLOOR - 0.1; bean.rolling = true; Sound.play('catland'); }
-    } else {
-      const tx = sc.side + 0.5, dx = tx - bean.x;
-      bean.x += Math.sign(dx) * Math.min(Math.abs(dx), dt * 4); bean.rot += Math.sign(dx) * dt * 14;
-      if (Math.abs(dx) < 0.02) { bean = null; growStalk(); }
+function finishGrowing(st1, first) {
+  st1.grow = 1; clearStalkWay(st1); pickTendrils(st1); addPods(st1); sproutLeaves(st1, first ? 5 + rnd(3) : 3 + rnd(2));
+  checkGoldenEgg();
+}
+// a ball touching a seed pod knocks it off: its bean drops and sprouts another stalk
+function podHit(o) {
+  const sc = beanScene(); if (!sc || sc.phase !== 'grown') return;
+  for (const st1 of sc.stalks) {
+    if (st1.grow < 1 || !st1.pods) continue;
+    for (const pod of st1.pods) {
+      const [px, py] = podPos(st1, pod);
+      if (Math.hypot(o.x - px, o.y - py) < POD_R + R) {
+        st1.pods = st1.pods.filter(q => q !== pod);
+        burst(px, py, '#9cf07a', 12); Sound.play('crack');
+        if (sc.stalks.length + beans.length < MAX_STALKS) {
+          // the bean pops out and rolls to a column well away from the other stalks
+          const taken = sc.stalks.map(k => k.col).concat(beans.map(bn => bn.col));
+          const far = [...Array(COLS).keys()].filter(c => taken.every(t => Math.abs(t - c) >= 2));
+          const col = far.length ? far.sort((a, b) => Math.abs(a - px) - Math.abs(b - px))[0] : rnd(COLS);
+          beans.push({ x: px, y: py, vy: -3, rot: 0, col, roll: true });
+        }
+        return;
+      }
     }
   }
-  if (sc.phase === 'grown' && sc.grow < 1) {
-    const before = sc.grow; sc.grow = Math.min(1, sc.grow + dt / GROW_TIME);
-    if (before < 1 && sc.grow >= 1) { clearStalkWay(sc); pickTendrils(sc); sproutLeaves(sc, 5 + rnd(3)); Sound.play('pop'); }
+}
+// every leaf gone: the golden goose egg drops from the top of a stalk
+function checkGoldenEgg() {
+  const sc = beanScene();
+  if (!sc || sc.phase !== 'grown' || sc.egg || goldEgg || beans.length || sc.stalks.some(k => k.grow < 1)) return;
+  if (S.blocks.some(b => b.leaf)) return;
+  sc.egg = true;
+  const st1 = sc.stalks[rnd(sc.stalks.length)], col = st1.path[st1.path.length - 1][0];
+  goldEgg = { x: col + 0.5, y: -0.4, vy: 0, col, rot: 0 };
+  Sound.play('goldegg');
+  banner = { t: 0, life: 2.4, title: 'GOLDEN EGG!', sub: 'It smashes everything below it', hue: 48 };
+}
+function landGoldEgg() {
+  const sc = beanScene();
+  burst(goldEgg.x, FLOOR - 0.2, '#ffd54a', 30); burst(goldEgg.x, FLOOR - 0.2, '#fff6d8', 16);
+  flashes.push({ c: goldEgg.col - 0.5, r: FLOOR - 1.5, w: 2, h: 1.5, color: '255,213,74', t: 0.4 });
+  Sound.play('clear'); st('goldeggs');
+  if (mode === 'run') collected += 10; else S.balls += 10;
+  S.barrels = (S.barrels || 0) + 1;
+  floatText(goldEgg.x, FLOOR - 1, '+10 balls · +1 ⇈', '#ffd54a');
+  goldEgg = null;
+  if (sc) endBeanstalk('gold');
+  updateHud();
+}
+function endBeanstalk(how) {
+  const sc = beanScene(); if (!sc) return;
+  wither = { stalks: sc.stalks.map(k => ({ path: k.path })), t: 1, gold: how === 'gold' };
+  S.blocks = S.blocks.filter(b => { if (b.leaf) { burst(b.c + 0.5, b.r + 0.5, '#c9b458', 8); return false; } return true; });
+  S.scene = null; beans = []; rebuildMap();
+  if (how !== 'gold') banner = { t: 0, life: 2.4, title: 'THE BEANSTALK WITHERS', sub: 'The leaves fall away', hue: 50 };
+}
+function updateBean(dt) {
+  if (wither && (wither.t -= dt) <= 0) wither = null;
+  for (const b of S.blocks) if (b.leaf && b.sprout != null && b.sprout < 1) b.sprout = Math.min(1, b.sprout + dt * 3);
+  const sc = beanScene(); if (!sc) return;
+  beans = beans.filter(bn => {
+    if (bn.y < FLOOR - 0.1) {
+      bn.vy += 20 * dt; bn.y += bn.vy * dt; bn.rot += dt * 6;
+      if (bn.y >= FLOOR - 0.1) { bn.y = FLOOR - 0.1; Sound.play('catland'); }
+      return true;
+    }
+    const tx = bn.roll ? bn.col + 0.5 : bn.x, dx = tx - bn.x;
+    bn.x += Math.sign(dx) * Math.min(Math.abs(dx), dt * 4); bn.rot += Math.sign(dx) * dt * 14;
+    if (Math.abs(dx) > 0.02) return true;
+    if (sc.stalks.length < MAX_STALKS) growStalk(bn.roll ? bn.col : Math.max(0, Math.min(COLS - 1, Math.floor(bn.x))));
+    return false;
+  });
+  for (const st1 of sc.stalks) if (st1.grow < 1) {
+    st1.grow = Math.min(1, st1.grow + dt / GROW_TIME);
+    if (st1.grow >= 1) { st1.grow = 0.999; finishGrowing(st1, sc.stalks[0] === st1); Sound.play('pop'); }
+  }
+  if (goldEgg) {
+    const e = goldEgg; e.vy = Math.min(9, e.vy + 12 * dt); e.y += e.vy * dt; e.rot = Math.sin(e.y * 3) * 0.2;
+    if (Math.random() < 0.5) parts.push({ x: e.x + (Math.random() - 0.5) * 0.3, y: e.y - 0.2, vx: 0, vy: -0.5, t: 0.4, color: '#ffe680', spark: true });
+    const b = blockAt(e.col, Math.floor(e.y + 0.2));
+    if (b) { burst(b.c + 0.5, b.r + 0.5, '#ffd54a', 12); shake = Math.max(shake, 0.12); damage(b, b.hp); }
+    if (e.y >= FLOOR - 0.25) landGoldEgg();
   }
 }
-// end of each turn while the beanstalk is up: it regrows through the new gaps and sprouts more leaves
+// end of each turn while the beanstalk is up: finish anything mid-air, regrow through the new gaps
 function beanTurn() {
-  const sc = S.scene; if (!sc || sc.kind !== 'beanstalk') return;
+  const sc = beanScene(); if (!sc) return;
   rebuildMap();
+  for (const bn of beans) if (sc.stalks.length < MAX_STALKS) finishGrowing(growStalk(bn.roll ? bn.col : Math.max(0, Math.min(COLS - 1, Math.floor(bn.x)))), sc.stalks.length === 1);
+  beans = [];
+  for (const st1 of sc.stalks) if (st1.grow < 1) finishGrowing(st1, sc.stalks[0] === st1);
+  if (goldEgg) {   // drop the rest of the way at once
+    for (let r = Math.max(0, Math.floor(goldEgg.y)); r < ROWS; r++) { const b = blockAt(goldEgg.col, r); if (b) damage(b, b.hp); }
+    landGoldEgg(); return;
+  }
   // leaves that reach the danger row wilt rather than end the game
   S.blocks = S.blocks.filter(b => { if (b.leaf && b.r >= ROWS - 1) { burst(b.c + 0.5, b.r + 0.5, '#7be05a', 8); return false; } return true; });
   rebuildMap();
-  if (sc.phase === 'falling') { bean = null; growStalk(); sc.grow = 1; clearStalkWay(sc); pickTendrils(sc); sproutLeaves(sc, 5 + rnd(3)); return; }
   if (sc.phase !== 'grown') return;
-  if (--sc.turns <= 0) {
-    wither = { path: sc.path, side: sc.side, t: 1 };
-    S.blocks = S.blocks.filter(b => { if (b.leaf) { burst(b.c + 0.5, b.r + 0.5, '#c9b458', 8); return false; } return true; });
-    S.scene = null; rebuildMap();
-    banner = { t: 0, life: 2.4, title: 'THE BEANSTALK WITHERS', sub: 'The leaves fall away', hue: 50 };
-    return;
-  }
-  sc.path = stalkPath(sc.side); sc.grow = 1;
-  clearStalkWay(sc); pickTendrils(sc); sproutLeaves(sc, 2 + rnd(2));
+  if (--sc.turns <= 0) { endBeanstalk('wither'); return; }
+  sc.stalks.forEach((st1, k) => { st1.path = stalkPath(st1.col); clearStalkWay(st1); pickTendrils(st1); sproutLeaves(st1, k ? 1 : 2 + rnd(2)); });
+  checkGoldenEgg();
 }
-// drawing: stalk behind the blocks, tendrils and the falling bean on top
+// drawing: stalks behind the blocks; tendrils, pods, beans and the egg on top
 function stalkPoints(path) {
   const pts = [[path[0][0] + 0.5, FLOOR]];
   for (const [c, r] of path) pts.push([c + 0.5, r + 0.5]);
@@ -1091,70 +1176,102 @@ function stalkPoints(path) {
   return pts;
 }
 function drawStalk(time) {
-  const sc = S.scene && S.scene.kind === 'beanstalk' && S.scene.phase === 'grown' ? S.scene : null;
-  const src = sc || wither; if (!src || !src.path) return;
-  const pts = stalkPoints(src.path), k = sc ? sc.grow : 1, fade = sc ? 1 : wither.t;
-  // total length, and how much of it has grown
-  let total = 0; const seg = [];
-  for (let i = 1; i < pts.length; i++) { const l = Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]); seg.push(l); total += l; }
-  let left = total * (k * k * (3 - 2 * k));
+  const sc = beanScene();
+  const live = sc && sc.phase === 'grown';
+  const list = live ? sc.stalks : wither ? wither.stalks : [];
+  if (!list.length) return;
+  const fade = live ? 1 : wither.t;
   ctx.save(); ctx.globalAlpha = fade; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-  const trace = (w, col, wob) => {
-    ctx.strokeStyle = col; ctx.lineWidth = w; ctx.beginPath();
-    let rem = left; ctx.moveTo(pts[0][0], pts[0][1]);
-    for (let i = 1; i < pts.length && rem > 0; i++) {
-      const f = Math.min(1, rem / seg[i - 1]); rem -= seg[i - 1];
-      const [x0, y0] = pts[i - 1], x1 = x0 + (pts[i][0] - x0) * f, y1 = y0 + (pts[i][1] - y0) * f;
-      const sw = Math.sin(time / 600 + i) * 0.12 * wob;
-      ctx.quadraticCurveTo((x0 + x1) / 2 + 0.25 * wob * (i % 2 ? 1 : -1) + sw, (y0 + y1) / 2, x1, y1);
+  const grownPts = [];
+  for (const st1 of list) {
+    if (!st1.path) continue;
+    const pts = stalkPoints(st1.path), k = live ? Math.min(1, st1.grow) : 1;
+    let total = 0; const seg = [];
+    for (let i = 1; i < pts.length; i++) { const l = Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]); seg.push(l); total += l; }
+    const left = total * (k * k * (3 - 2 * k));
+    const trace = (w, col) => {
+      ctx.strokeStyle = col; ctx.lineWidth = w; ctx.beginPath();
+      let rem = left; ctx.moveTo(pts[0][0], pts[0][1]);
+      for (let i = 1; i < pts.length && rem > 0; i++) {
+        const f = Math.min(1, rem / seg[i - 1]); rem -= seg[i - 1];
+        const [x0, y0] = pts[i - 1], x1 = x0 + (pts[i][0] - x0) * f, y1 = y0 + (pts[i][1] - y0) * f;
+        const sw = Math.sin(time / 600 + i) * 0.12;
+        ctx.quadraticCurveTo((x0 + x1) / 2 + 0.25 * (i % 2 ? 1 : -1) + sw, (y0 + y1) / 2, x1, y1);
+      }
+      ctx.stroke();
+    };
+    const gold = !live && wither.gold;
+    trace(0.2, live ? '#2f7d32' : gold ? '#8a7a2a' : '#7a6a3a');
+    trace(0.11, live ? '#5fcf4f' : gold ? '#e8c84a' : '#a89a5a');
+    let acc = 0;
+    for (let i = 1; i < pts.length; i++) {
+      acc += seg[i - 1]; if (acc > left) break;
+      const [x, y] = pts[i], side = i % 2 ? 1 : -1, sway = Math.sin(time / 500 + i) * 0.15;
+      ctx.fillStyle = live ? '#4fbf3f' : '#9a8a4a';
+      ctx.save(); ctx.translate(x, y + 0.2); ctx.rotate(side * (0.9 + sway));
+      ctx.beginPath(); ctx.ellipse(0, -0.14, 0.06, 0.14, 0, 0, Math.PI * 2); ctx.fill(); ctx.restore();
     }
-    ctx.stroke();
-  };
-  trace(0.2, sc ? '#2f7d32' : '#7a6a3a', 1);
-  trace(0.11, sc ? '#5fcf4f' : '#a89a5a', 1);
-  // stems from the stalk out to each bean leaf, growing as the leaf sprouts
-  if (sc && sc.grow >= 1) {
-    for (const b of S.blocks) {
-      if (!b.leaf) continue;
-      const lx = b.c + 0.5, ly = b.r + 0.5;
-      let best = null, bd = Infinity;
-      for (let i = 1; i < pts.length - 1; i++) { const d = Math.hypot(pts[i][0] - lx, pts[i][1] - ly); if (d < bd) { bd = d; best = pts[i]; } }
-      if (!best || bd > 2.6) continue;   // drifted too far from the stalk
-      const g = b.sprout == null ? 1 : b.sprout;
-      const dx = lx - best[0], dy = ly - best[1], d = Math.hypot(dx, dy) || 1;
-      // stop at the leaf's near edge; bow the stem upwards a little
-      const ex = best[0] + dx * (1 - 0.32 / d) * g, ey = best[1] + dy * (1 - 0.32 / d) * g;
-      const mx = (best[0] + ex) / 2 - dy / d * 0.12, my = (best[1] + ey) / 2 - 0.15 + dx / d * 0.05;
-      ctx.strokeStyle = '#2f7d32'; ctx.lineWidth = 0.08;
-      ctx.beginPath(); ctx.moveTo(best[0], best[1]); ctx.quadraticCurveTo(mx, my, ex, ey); ctx.stroke();
-      ctx.strokeStyle = '#5fcf4f'; ctx.lineWidth = 0.04;
-      ctx.beginPath(); ctx.moveTo(best[0], best[1]); ctx.quadraticCurveTo(mx, my, ex, ey); ctx.stroke();
-    }
+    if (live && st1.grow >= 0.999) for (let i = 1; i < pts.length - 1; i++) grownPts.push(pts[i]);
   }
-  // little paired leaves along the stalk
-  let acc = 0;
-  for (let i = 1; i < pts.length; i++) {
-    acc += seg[i - 1]; if (acc > left) break;
-    const [x, y] = pts[i], side = i % 2 ? 1 : -1, sway = Math.sin(time / 500 + i) * 0.15;
-    ctx.fillStyle = sc ? '#4fbf3f' : '#9a8a4a';
-    ctx.save(); ctx.translate(x, y + 0.2); ctx.rotate(side * (0.9 + sway));
-    ctx.beginPath(); ctx.ellipse(0, -0.14, 0.06, 0.14, 0, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+  // stems from the nearest stalk out to each bean leaf, growing as the leaf sprouts
+  if (live) for (const b of S.blocks) {
+    if (!b.leaf) continue;
+    const lx = b.c + 0.5, ly = b.r + 0.5;
+    let best = null, bd = Infinity;
+    for (const q of grownPts) { const d = Math.hypot(q[0] - lx, q[1] - ly); if (d < bd) { bd = d; best = q; } }
+    if (!best || bd > 2.6) continue;
+    const g = b.sprout == null ? 1 : b.sprout, dx = lx - best[0], dy = ly - best[1], d = Math.hypot(dx, dy) || 1;
+    const ex = best[0] + dx * (1 - 0.32 / d) * g, ey = best[1] + dy * (1 - 0.32 / d) * g;
+    const mx = (best[0] + ex) / 2 - dy / d * 0.12, my = (best[1] + ey) / 2 - 0.15 + dx / d * 0.05;
+    for (const [w, col] of [[0.08, '#2f7d32'], [0.04, '#5fcf4f']]) {
+      ctx.strokeStyle = col; ctx.lineWidth = w;
+      ctx.beginPath(); ctx.moveTo(best[0], best[1]); ctx.quadraticCurveTo(mx, my, ex, ey); ctx.stroke();
+    }
   }
   ctx.restore();
 }
 function drawTendrils(time) {
-  const sc = S.scene; if (!sc || sc.kind !== 'beanstalk' || sc.phase !== 'grown' || sc.grow < 1 || !sc.tendrils) return;
-  ctx.save(); ctx.strokeStyle = '#6fe05a'; ctx.lineWidth = 0.055; ctx.lineCap = 'round'; ctx.shadowColor = 'rgba(0,0,0,0.5)'; ctx.shadowBlur = 3 * dpr;
-  for (const [id, dc] of sc.tendrils) {
-    const b = S.blocks.find(x => x.id === id); if (!b) continue;
-    // a vine reaching over from the stalk side and curling round the block's top corner
-    const x0 = dc < 0 ? b.c + 1 : b.c, sx = dc < 0 ? -1 : 1, y0 = b.r + 0.75;
-    ctx.beginPath(); ctx.moveTo(x0 - sx * 0.1, y0);
-    ctx.bezierCurveTo(x0 + sx * 0.15, y0 - 0.1, x0 + sx * 0.05, b.r + 0.15, x0 + sx * 0.3, b.r + 0.12);
-    const cx = x0 + sx * 0.36, cy = b.r + 0.2, wob = Math.sin(time / 700 + id) * 0.3;
-    for (let a = 0; a < 5.5; a += 0.3) ctx.lineTo(cx + Math.cos(a * sx + wob) * 0.13 * (1 - a / 7), cy - Math.sin(a + wob) * 0.13 * (1 - a / 7));
-    ctx.stroke();
+  const sc = beanScene(); if (!sc || sc.phase !== 'grown') return;
+  ctx.save(); ctx.lineCap = 'round';
+  for (const st1 of sc.stalks) {
+    if (st1.grow < 0.999) continue;
+    ctx.strokeStyle = '#6fe05a'; ctx.lineWidth = 0.055; ctx.shadowColor = 'rgba(0,0,0,0.5)'; ctx.shadowBlur = 3 * dpr;
+    for (const [id, dc] of st1.tendrils || []) {
+      const b = S.blocks.find(x => x.id === id); if (!b) continue;
+      // a vine reaching over from the stalk side and curling round the block's top corner
+      const x0 = dc < 0 ? b.c + 1 : b.c, sx = dc < 0 ? -1 : 1, y0 = b.r + 0.75;
+      ctx.beginPath(); ctx.moveTo(x0 - sx * 0.1, y0);
+      ctx.bezierCurveTo(x0 + sx * 0.15, y0 - 0.1, x0 + sx * 0.05, b.r + 0.15, x0 + sx * 0.3, b.r + 0.12);
+      const cx = x0 + sx * 0.36, cy = b.r + 0.2, wob = Math.sin(time / 700 + id) * 0.3;
+      for (let a = 0; a < 5.5; a += 0.3) ctx.lineTo(cx + Math.cos(a * sx + wob) * 0.13 * (1 - a / 7), cy - Math.sin(a + wob) * 0.13 * (1 - a / 7));
+      ctx.stroke();
+    }
+    ctx.shadowBlur = 0;
+    // seed pods: a fat pea pod swinging from a short stem
+    for (const pod of st1.pods || []) {
+      const [px, py] = podPos(st1, pod), sw = Math.sin(time / 400 + pod.id) * 0.25;
+      ctx.save(); ctx.translate(px - pod.s * 0.1, py - 0.3); ctx.scale(1.8, 1.8); ctx.rotate(sw * pod.s);
+      ctx.strokeStyle = '#2f7d32'; ctx.lineWidth = 0.03; ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(pod.s * 0.08, 0.1); ctx.stroke();
+      ctx.translate(pod.s * 0.1, 0.24); ctx.rotate(pod.s * 0.5);
+      const g = ctx.createLinearGradient(-0.08, 0, 0.08, 0); g.addColorStop(0, '#3f9a2f'); g.addColorStop(1, '#a6e86a');
+      ctx.fillStyle = g; ctx.beginPath(); ctx.ellipse(0, 0, 0.08, 0.17, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = 'rgba(40,90,20,0.55)';
+      for (const by of [-0.09, 0, 0.09]) { ctx.beginPath(); ctx.arc(0.02, by, 0.035, 0, Math.PI * 2); ctx.fill(); }
+      ctx.strokeStyle = '#d6ff9a'; ctx.lineWidth = 0.015; ctx.beginPath(); ctx.ellipse(0, 0, 0.08, 0.17, 0, 0, Math.PI * 2); ctx.stroke();
+      ctx.restore();
+    }
   }
+  ctx.restore();
+}
+function drawGoldEgg() {
+  if (!goldEgg) return;
+  const e = goldEgg;
+  ctx.save(); ctx.translate(e.x, e.y); ctx.rotate(e.rot); ctx.scale(1.5, 1.5);
+  const glow = ctx.createRadialGradient(0, 0, 0.05, 0, 0, 0.5); glow.addColorStop(0, 'rgba(255,220,90,0.5)'); glow.addColorStop(1, 'rgba(255,220,90,0)');
+  ctx.fillStyle = glow; ctx.beginPath(); ctx.arc(0, 0, 0.5, 0, Math.PI * 2); ctx.fill();
+  const g = ctx.createRadialGradient(-0.06, -0.08, 0.02, 0, 0, 0.26); g.addColorStop(0, '#fff6c0'); g.addColorStop(0.5, '#ffd54a'); g.addColorStop(1, '#c08a10');
+  ctx.fillStyle = g; ctx.beginPath(); ctx.ellipse(0, 0, 0.19, 0.25, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = 'rgba(255,255,255,0.8)'; ctx.beginPath(); ctx.ellipse(-0.07, -0.1, 0.04, 0.07, -0.4, 0, Math.PI * 2); ctx.fill();
   ctx.restore();
 }
 function drawLeafBlock(b) {
@@ -1738,7 +1855,7 @@ function tick(dt) {
   balls = balls.filter(o => !o.dead && !o.done);
   updateChainFx(dt);
   // robots get at least 3 hops each turn, even if the balls are already back
-  if (queue === 0 && balls.length === 0 && chainFx.length === 0 && !(S.robots || []).some(rb => rb.hop || (rb.left > 0 && (rb.hops || 0) < 3))) endTurn();
+  if (queue === 0 && balls.length === 0 && chainFx.length === 0 && !goldEgg && !beans.length && !(S.robots || []).some(rb => rb.hop || (rb.left > 0 && (rb.hops || 0) < 3))) endTurn();
 }
 
 function stepBall(o, h) {
@@ -1767,6 +1884,7 @@ function stepBall(o, h) {
   }
   if (flamCollide(o)) return;
   eggCollide(o);
+  if (S.scene) podHit(o);
   if (S.cat && catPlay(o)) return;
   if (o.y >= FLOOR - R && o.vy > 0) {
     if (o.lives > 0) { Sound.play('bounce'); o.lives--; o.y = FLOOR - R; o.vy = -Math.abs(o.vy); burst(o.x, FLOOR, '#5fd4ff', 10); flashes.push({ c: o.x - 0.5, r: FLOOR - 0.12, w: 1, h: 0.12, color: '95,212,255', t: 0.3 }); }
@@ -1954,7 +2072,8 @@ function draw(time) {
   // items
   for (const it of S.items) drawItem(it, time);
   drawTendrils(time);
-  if (bean) drawBeanShape(bean.x, bean.y, 1.4, bean.rot);
+  for (const bn of beans) drawBeanShape(bn.x, bn.y, 1.4, bn.rot);
+  drawGoldEgg();
   drawChain(time);
   if (ufoActive()) drawBeam(S.ufo, time);
   // portal links: a swaying energy stream with sparks flowing both ways
@@ -2401,7 +2520,7 @@ $('dblBtn').onclick = () => { if (mode === 'aim' && S.barrels > 0) { armed = !ar
 function soundLabel() { $('soundBtn').textContent = Sound.on ? '🔊 Sound: on' : '🔇 Sound: off'; }
 $('soundBtn').onclick = () => { Sound.toggle(); soundLabel(); };
 soundLabel();
-function resetRun() { bean = null; wither = null; folding = []; chainFx = []; floats = []; winks = []; abducted = []; rockets = []; balls = []; queue = 0; beams = []; parts = []; flashes = []; aim = null; banner = null; armed = false; }
+function resetRun() { beans = []; goldEgg = null; wither = null; folding = []; chainFx = []; floats = []; winks = []; abducted = []; rockets = []; balls = []; queue = 0; beams = []; parts = []; flashes = []; aim = null; banner = null; armed = false; }
 
 document.addEventListener('visibilitychange', () => { if (document.hidden && mode === 'run') { /* simulation simply pauses */ } });
 // iOS reports the new size late after a rotation, so measure again a moment later too
