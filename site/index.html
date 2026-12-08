@@ -79,7 +79,11 @@
   .legend div > span:last-child { color:#cfc6ea; }
   .legend b { color:#fff; }
   .legend p b { color:var(--text); }
-  .legend { text-align:left; font-size:14px; line-height:1.35; }
+  /* body text in the phone's own font: the display font is hard to read in paragraphs */
+  .legend { text-align:left; font-size:14px; line-height:1.45; letter-spacing:0;
+    font-family:-apple-system, system-ui, "Segoe UI", Roboto, sans-serif; }
+  .legend b { font-weight:700; }
+  .legend h3 { font-family:"Lilita One", -apple-system, system-ui, sans-serif; font-weight:400; letter-spacing:.01em; }
   .legend div { display:flex; gap:10px; align-items:flex-start; margin:8px 0; }
   .legend .ic { flex:0 0 34px; height:34px; border-radius:50%; display:flex; align-items:center; justify-content:center; font-size:18px; font-weight:800; }
   .legend h3 { margin:14px 0 4px; font-size:15px; color:var(--accent); }
