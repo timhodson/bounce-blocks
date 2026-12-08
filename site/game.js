@@ -32,6 +32,7 @@ const ITEMS = {
   // power-ups hidden inside blocks: collect one and it lasts for your next 3 shots
   rocketPU:  { good: true, icon: '🚀', bg: '#4a2410', pickup: true },
   missilePU: { good: true, icon: '🎯', bg: '#3a1420', pickup: true },
+  steerPU:   { good: true, icon: '🕹', bg: '#123a3a', pickup: true },
 };
 
 // ---------- state ----------
@@ -562,11 +563,16 @@ function areaBlocks(c, r) {
 }
 
 function triggerItem(it, ball) {
-  Sound.play({ plus: 'ding', zapH: 'zap', zapV: 'zap', zapX: 'zap', portalIn: 'warp', portalOut: 'warp', rocketPU: 'pickup', missilePU: 'pickup' }[it.kind] || it.kind);
+  Sound.play({ plus: 'ding', zapH: 'zap', zapV: 'zap', zapX: 'zap', portalIn: 'warp', portalOut: 'warp', rocketPU: 'pickup', missilePU: 'pickup', steerPU: 'pickup' }[it.kind] || it.kind);
   const cx = it.c + 0.5, cy = it.r + 0.5;
   switch (it.kind) {
     case 'plus':
       collected++; removeItem(it); burst(cx, cy, '#7ef0a8', 8); break;
+    case 'steerPU':
+      S.power.steer = (S.power.steer || 0) + STEER_SHOTS; removeItem(it);
+      burst(cx, cy, '#5ff0e0', 18);
+      floatText(cx, cy - 0.3, `🕹 Steer the stream · ${STEER_SHOTS} shots`, '#5ff0e0');
+      updateHud(); break;
     case 'rocketPU': case 'missilePU': {
       const k = it.kind === 'rocketPU' ? 'rocket' : 'missile';
       S.power[k] = (S.power[k] || 0) + PU_SHOTS; removeItem(it);
@@ -921,12 +927,19 @@ function drawUfo(u, time) {
 // lasts for your next 3 shots: 1 ball in 20 is a rocket (big damage), 1 in 30 a guided missile
 // that homes in on a block and destroys it, wherever you aimed.
 const ROCKET_EVERY = 20, MISSILE_EVERY = 30, PU_SHOTS = 3;
-let rocketShot = false, missileShot = false, launchIdx = 0;
+// Rarest of all: the steering joystick. For 2 shots you can drag while the stream is still
+// coming out to change where the rest of the balls go. Random reveals are rare (0.25%), but if
+// one hasn't turned up for STEER_GAP levels the next block destroyed is sure to hide one.
+const STEER_SHOTS = 2, STEER_GAP = 70;
+let rocketShot = false, missileShot = false, steerShot = false, steering = false, launchIdx = 0;
 function maybeReveal(b) {
   if (S.level < 8 || S.items.some(it => it.c === b.c && it.r === b.r)) return;
   const x = Math.random();
-  const kind = x < 0.01 ? 'rocketPU' : (S.level >= 15 && x < 0.017) ? 'missilePU' : null;   // 1% rocket, 0.7% missile
+  if (S.lastSteer == null) S.lastSteer = S.level;
+  const steerDue = S.level >= 20 && (x < 0.0025 || S.level - S.lastSteer >= STEER_GAP);
+  const kind = steerDue ? 'steerPU' : x < 0.01 ? 'rocketPU' : (S.level >= 15 && x < 0.017) ? 'missilePU' : null;   // 1% rocket, 0.7% missile
   if (!kind) return;
+  if (kind === 'steerPU') S.lastSteer = S.level;
   S.items.push({ id: S.nextId++, c: b.c, r: b.r, kind, born: 0 });
   Sound.play('reveal');
   burst(b.c + 0.5, b.r + 0.5, '#ffd54a', 10);
@@ -1945,6 +1958,7 @@ function fire(dx, dy) {
   S.power ||= { rocket: 0, missile: 0 };
   rocketShot = S.power.rocket > 0; if (rocketShot) S.power.rocket--;
   missileShot = S.power.missile > 0; if (missileShot) S.power.missile--;
+  steerShot = S.power.steer > 0; if (steerShot) S.power.steer--; steering = false;
   launchIdx = 0;
   doubleShot = armed && S.barrels > 0;
   if (doubleShot) S.barrels--;
@@ -2017,6 +2031,7 @@ function tick(dt) {
     launchTimer -= dt;
     if (launchTimer <= 0) {
       launchTimer += LAUNCH_GAP; queue--;
+      if (!queue && steerShot) { steering = false; aim = null; updateHud(); }
       const off = doubleShot ? 0.17 : 0;
       const special = streamKind(launchIdx++, S.balls);
       for (const side of doubleShot ? [-1, 1] : [0]) {
@@ -2143,7 +2158,7 @@ function burst(x, y, color, n) {
   if (document.getElementById('status')) return;
   const old = document.getElementById('dblBtn'); if (old) old.remove();   // button from older pages
   const st = document.createElement('style');
-  st.textContent = "  #status { width:100%; max-width:var(--w,480px); display:flex; align-items:center; gap:6px; padding:0 12px 6px; min-height:34px; overflow:hidden; }\n  #chips { display:flex; gap:6px; overflow:hidden; }\n  .chip { display:flex; align-items:center; gap:5px; padding:3px 9px 3px 6px; border-radius:10px; font-size:12px; line-height:1;\n    background:#1d1636; border:1px solid #3a2f5c; color:var(--muted); white-space:nowrap; flex:0 0 auto; }\n  .chip b { font-family:'Russo One', sans-serif; font-weight:400; font-size:14px; color:var(--text); }\n  .chip small { font-size:10px; text-transform:uppercase; letter-spacing:.04em; }\n  .chip .ci { font-size:15px; }\n  #dblBtn { font-weight:400; }\n  #dblBtn.empty { opacity:.4; }\n  #dblBtn.ready { border-color:#ffd54a; color:#ffd54a; box-shadow:0 0 0 1px rgba(255,213,74,.25); }\n  #dblBtn.armed { background:#ffd54a; border-color:#ffd54a; color:#1a1300; }\n  #dblBtn.armed b { color:#1a1300; }\n  .chip.ufo { border-color:#7fdc5c; color:#9dff7a; }\n  .chip.fever { border-color:#ff7eb6; color:#ff9fc9; }\n  .chip.chain { border-color:#b47cff; color:#d6a8ff; }\n  .chip.cat { border-color:#ffc078; color:#ffd3a3; }\n  .chip.bean { border-color:#5fcf4f; color:#9cf07a; }\n  .chip.moon { border-color:#ff5a4a; color:#ff9a8a; }\n  .chip.rocket { border-color:#ff7a3d; color:#ffab7a; }\n  .chip.missile { border-color:#ff5a6e; color:#ff9aa6; }\n";
+  st.textContent = "  #status { width:100%; max-width:var(--w,480px); display:flex; align-items:center; gap:6px; padding:0 12px 6px; min-height:34px; overflow:hidden; }\n  #chips { display:flex; gap:6px; overflow:hidden; }\n  .chip { display:flex; align-items:center; gap:5px; padding:3px 9px 3px 6px; border-radius:10px; font-size:12px; line-height:1;\n    background:#1d1636; border:1px solid #3a2f5c; color:var(--muted); white-space:nowrap; flex:0 0 auto; }\n  .chip b { font-family:'Russo One', sans-serif; font-weight:400; font-size:14px; color:var(--text); }\n  .chip small { font-size:10px; text-transform:uppercase; letter-spacing:.04em; }\n  .chip .ci { font-size:15px; }\n  #dblBtn { font-weight:400; }\n  #dblBtn.empty { opacity:.4; }\n  #dblBtn.ready { border-color:#ffd54a; color:#ffd54a; box-shadow:0 0 0 1px rgba(255,213,74,.25); }\n  #dblBtn.armed { background:#ffd54a; border-color:#ffd54a; color:#1a1300; }\n  #dblBtn.armed b { color:#1a1300; }\n  .chip.ufo { border-color:#7fdc5c; color:#9dff7a; }\n  .chip.fever { border-color:#ff7eb6; color:#ff9fc9; }\n  .chip.chain { border-color:#b47cff; color:#d6a8ff; }\n  .chip.cat { border-color:#ffc078; color:#ffd3a3; }\n  .chip.bean { border-color:#5fcf4f; color:#9cf07a; }\n  .chip.moon { border-color:#ff5a4a; color:#ff9a8a; }\n  .chip.rocket { border-color:#ff7a3d; color:#ffab7a; }\n  .chip.missile { border-color:#ff5a6e; color:#ff9aa6; }\n  .chip.steer { border-color:#5ff0e0; color:#9ff7ee; }\n";
   document.head.appendChild(st);
   document.getElementById('hud').insertAdjacentHTML('afterend', '<div id="status">\n    <button id="dblBtn" class="chip" aria-label="Double barrel: tap to arm"><span class="ci">⇈</span><span><b id="dblN">0</b> <small>Double barrel</small></span></button>\n    <span id="chips"></span>\n  </div>');
 })();
@@ -2337,7 +2352,13 @@ function draw(time) {
     const lx = Math.max(0.35, Math.min(W - 0.35, S.launchX));
     text('×' + n, lx, FLOOR - R - 0.34, 0.26, NUM, '#e9e4f5');
   }
-  if (mode === 'aim' && aim && aim.valid) {
+  if (mode === 'run' && steerShot && queue > 0) {
+    // a pulsing ring on the launcher shows the stream can still be steered
+    const pu = 0.5 + 0.5 * Math.sin(time * 6);
+    ctx.strokeStyle = `rgba(95,240,224,${0.4 + 0.5 * pu})`; ctx.lineWidth = 0.05;
+    ctx.beginPath(); ctx.arc(S.launchX, FLOOR - R, R + 0.12 + 0.06 * pu, 0, Math.PI * 2); ctx.stroke();
+  }
+  if ((mode === 'aim' || (steering && queue > 0)) && aim && aim.valid) {
     const pts = tracePath(aim.dx, aim.dy);
     ctx.fillStyle = 'rgba(255,255,255,0.85)';
     for (const p of pts) { ctx.globalAlpha = 0.15 + 0.85 * p[2]; ctx.beginPath(); ctx.arc(p[0], p[1], 0.05, 0, Math.PI * 2); ctx.fill(); }
@@ -2658,14 +2679,24 @@ function setAim(e) {
   }
   aim = { dx, dy, valid };
 }
-cv.addEventListener('pointerdown', e => { if (mode !== 'aim' || paused) return; cv.setPointerCapture(e.pointerId); setAim(e); });
-cv.addEventListener('pointermove', e => { if (aim) setAim(e); });
+function steerTo() {
+  if (!steering || !aim || !aim.valid || queue <= 0) return;
+  const l = Math.hypot(aim.dx, aim.dy); aimDir = [aim.dx / l, aim.dy / l];
+}
+cv.addEventListener('pointerdown', e => {
+  if (paused) return;
+  if (mode === 'run' && steerShot && queue > 0) { steering = true; cv.setPointerCapture(e.pointerId); setAim(e); steerTo(); return; }
+  if (mode !== 'aim') return;
+  cv.setPointerCapture(e.pointerId); setAim(e);
+});
+cv.addEventListener('pointermove', e => { if (aim) { setAim(e); steerTo(); } });
 cv.addEventListener('pointerup', e => {
   if (!aim) return;
+  if (steering) { steering = false; aim = null; return; }
   const a = aim; aim = null;
   if (mode === 'aim' && a.valid) fire(a.dx, a.dy);
 });
-cv.addEventListener('pointercancel', () => { aim = null; });
+cv.addEventListener('pointercancel', () => { aim = null; steering = false; });
 
 // ---------- UI ----------
 const $ = id => document.getElementById(id);
@@ -2681,7 +2712,7 @@ function updateHud() {
   $('fastBtn').style.color = fast ? '#1a1300' : '';
   $('fastBtn').textContent = speedMult > 1.05 && mode === 'run' ? speedMult.toFixed(1).replace('.0', '') + '×' : '»';
   updateStatus();
-  $('hint').textContent = mode === 'run' ? (doubleShot ? 'Double barrel!' : '') : mode === 'over' ? 'Game over'
+  $('hint').textContent = mode === 'run' ? (steerShot && queue > 0 ? 'Drag to steer the stream' : doubleShot ? 'Double barrel!' : '') : mode === 'over' ? 'Game over'
     : armed ? 'Double barrel ready: aim and fire' : 'Drag to aim, let go to fire';
 }
 function showOver() {
@@ -2714,7 +2745,7 @@ $('dblBtn').onclick = () => { if (mode === 'aim' && S.barrels > 0) { armed = !ar
 function soundLabel() { $('soundBtn').textContent = Sound.on ? '🔊 Sound: on' : '🔇 Sound: off'; }
 $('soundBtn').onclick = () => { Sound.toggle(); soundLabel(); };
 soundLabel();
-function resetRun() { moonEntry = null; moonBoom = null; beans = []; goldEgg = null; wither = null; folding = []; chainFx = []; floats = []; winks = []; abducted = []; rockets = []; balls = []; queue = 0; beams = []; parts = []; flashes = []; aim = null; banner = null; armed = false; }
+function resetRun() { moonEntry = null; moonBoom = null; beans = []; goldEgg = null; wither = null; folding = []; chainFx = []; floats = []; winks = []; abducted = []; rockets = []; balls = []; queue = 0; steering = false; steerShot = false; beams = []; parts = []; flashes = []; aim = null; banner = null; armed = false; }
 
 document.addEventListener('visibilitychange', () => { if (document.hidden && mode === 'run') { /* simulation simply pauses */ } });
 // iOS reports the new size late after a rotation, so measure again a moment later too
@@ -2739,6 +2770,7 @@ function updateStatus() {
   const pw = S.power || {}, live = mode === 'run';
   if (pw.rocket || (live && rocketShot)) chips.push(['rocket', '🚀', pw.rocket, (pw.rocket === 1 ? 'shot' : 'shots') + ' left']);
   if (pw.missile || (live && missileShot)) chips.push(['missile', '🎯', pw.missile, (pw.missile === 1 ? 'shot' : 'shots') + ' left']);
+  if (pw.steer || (live && steerShot)) chips.push(['steer', '🕹', pw.steer || 0, (pw.steer === 1 ? 'shot' : 'shots') + ' left']);
   const cls = n === 0 ? 'empty' : armed ? 'armed' : mode === 'aim' ? 'ready' : '';
   const key = n + cls + JSON.stringify(chips);
   if (key === statusShown) return;
