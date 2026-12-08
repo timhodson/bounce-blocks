@@ -628,7 +628,7 @@ function boardCleared() {
   clearedThisTurn = true;
   st('clears');
   S.barrels++;
-  banner = { t: 0, life: 2.8, title: 'BOARD CLEARED!', sub: '+1 Double barrel ⇈' };
+  banner = { t: 0, life: 2.8, title: 'BOARD CLEARED!', sub: '+1 Double barrel ⇈', clear: true };
   const cols = ['#ffd54a', '#ff7ad9', '#7ef0a8', '#5fd4ff', '#ff8a3d', '#b9a8ff', '#fff'];
   for (let i = 0; i < 160; i++) {
     parts.push({ x: Math.random() * W, y: -0.3 - Math.random() * 2, vx: (Math.random() - 0.5) * 2,
@@ -1855,7 +1855,9 @@ function tick(dt) {
   balls = balls.filter(o => !o.dead && !o.done);
   updateChainFx(dt);
   // robots get at least 3 hops each turn, even if the balls are already back
-  if (queue === 0 && balls.length === 0 && chainFx.length === 0 && !goldEgg && !beans.length && !(S.robots || []).some(rb => rb.hop || (rb.left > 0 && (rb.hops || 0) < 3))) endTurn();
+  // after a board clear, let the celebration play out (fireworks done, banner fading) before the next row arrives
+  const celebrating = rockets.length > 0 || (banner && banner.clear && banner.t < banner.life - 0.6);
+  if (queue === 0 && balls.length === 0 && chainFx.length === 0 && !goldEgg && !beans.length && !celebrating && !(S.robots || []).some(rb => rb.hop || (rb.left > 0 && (rb.hops || 0) < 3))) endTurn();
 }
 
 function stepBall(o, h) {
