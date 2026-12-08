@@ -1343,41 +1343,45 @@ function startMoon() {
   while (S.lastSlot != null && Math.abs(slot - S.lastSlot) < 1.0 && ++tries < 50);
   S.lastSlot = slot;
   S.scene = { kind: 'moon', c0, r0, side, slot, seed: 1 + (Math.random() * 1e6 | 0) };   // seed: a different surface each time
-  // shove the blocks (and specials) in its rows across; those forced off the far side are doomed
-  const doomed = [];
-  for (const b of [...S.blocks]) {
-    if (b.r < r0 || b.r > r0 + 2) continue;
-    const nc = b.c + side * 3;
-    b.slide = -side * 3;
-    if (nc < 0 || nc >= COLS) { S.blocks.splice(S.blocks.indexOf(b), 1); doomed.push({ ...b, c: nc, slide: -side * 3 }); }
-    else b.c = nc;
-  }
-  S.items = S.items.filter(it => {
-    if (it.r < r0 || it.r > r0 + 2) return true;
-    it.c += side * 3; return it.c >= 0 && it.c < COLS;
-  });
-  for (const rb of S.robots || []) if (rb.r >= r0 && rb.r <= r0 + 2) rb.c = Math.max(0, Math.min(COLS - 1, rb.c + side * 3));
+  // whatever sits where the orb is heading gets shot out of the way by its death ray as it rolls in
+  const inWay = (c, r) => c >= c0 && c < c0 + 3 && r >= r0 && r < r0 + 3;
+  const targets = S.blocks.filter(b => inWay(b.c, b.r));
+  S.items = S.items.filter(it => !inWay(it.c, it.r));
+  for (const rb of S.robots || []) if (inWay(rb.c, rb.r)) rb.c = side > 0 ? c0 + 3 : c0 - 1;
   rebuildMap();
-  moonEntry = { t: 0, doomed, fired: false };
+  moonEntry = { t: 0, targets, fired: false, beams: [], cool: 0 };
   Sound.play('moon');
   banner = { t: 0, life: 3, title: 'DOOM ORB!', sub: 'Bounce a ball into its glowing slot', hue: 0 };
+}
+function moonShoot(b) {
+  moonEntry.targets.splice(moonEntry.targets.indexOf(b), 1);
+  const i = S.blocks.indexOf(b); if (i >= 0) S.blocks.splice(i, 1);
+  rebuildMap();
+  const x = b.c + 0.5, y = b.r + 0.5;
+  moonEntry.beams.push({ x, y, t: 0.18 });
+  burst(x, y, '#ff6a2a', 22); burst(x, y, '#ffd54a', 10); burst(x, y, colorFor(b), 8);
+  flashes.push({ c: b.c, r: b.r, w: 1, h: 1, color: '255,140,60', t: 0.25 });
+  Sound.play('laser'); setTimeout(() => Sound.play('boom'), 60); shake = Math.max(shake, 0.15);
 }
 function updateMoon(dt) {
   const m = moon();
   if (moonEntry) {
     moonEntry.t += dt;
     const e = Math.min(1, moonEntry.t / MOON_ENTRY), k = 1 - Math.pow(1 - e, 3);
-    for (const b of S.blocks) if (b.slide) b.slide = (b.slideFrom ??= b.slide) * (1 - k);
-    for (const b of moonEntry.doomed) b.slide = (b.slideFrom ??= b.slide) * (1 - k);
-    if (!moonEntry.fired && e > 0.75 && m) {
-      // laser: blast everything pushed off the edge
-      moonEntry.fired = true; moonEntry.beam = 0.5; Sound.play('laser'); shake = 0.3;
-      for (const b of moonEntry.doomed) { const x = Math.max(0.5, Math.min(W - 0.5, b.c + 0.5)); burst(x, b.r + 0.5, '#ff6a2a', 24); burst(x, b.r + 0.5, '#ffd54a', 10); }
-      setTimeout(() => Sound.play('boom'), 120);
-      moonEntry.doomed = [];
+    // shoot each block just before the orb's leading edge reaches it, one shot at a time
+    moonEntry.cool -= dt;
+    if (m) {
+      const [cx] = moonCentre(m), lead = cx + m.side * MOON_R;
+      const due = moonEntry.targets.filter(b => e >= 0.95 || (m.side > 0 ? lead + 1.1 >= b.c : lead - 1.1 <= b.c + 1));
+      if (due.length && moonEntry.cool <= 0) {
+        due.sort((a, b) => m.side * (a.c - b.c) || a.r - b.r);
+        moonShoot(due[0]); moonEntry.cool = 0.08;
+      }
+      if (!moonEntry.fired && !moonEntry.targets.length && e > 0.5) moonEntry.fired = true;
     }
-    if (moonEntry.beam > 0) moonEntry.beam -= dt;
-    if (e >= 1 && !(moonEntry.beam > 0)) { for (const b of S.blocks) { delete b.slide; delete b.slideFrom; } moonEntry = null; }
+    for (const bm of moonEntry.beams) bm.t -= dt;
+    moonEntry.beams = moonEntry.beams.filter(bm => bm.t > 0);
+    if (e >= 1 && !moonEntry.targets.length && !moonEntry.beams.length) moonEntry = null;
   }
   if (moonBoom) {
     const prev = moonBoom.t; moonBoom.t += dt;
@@ -1419,7 +1423,7 @@ function finishMoon() {
 }
 // end of turn: finish any explosion, then the moon moves down with the rows
 function moonTurn() {
-  if (moonEntry) { for (const b of S.blocks) { delete b.slide; delete b.slideFrom; } moonEntry = null; }
+  if (moonEntry) { while (moonEntry.targets.length) moonShoot(moonEntry.targets[0]); moonEntry = null; }
   if (moonBoom && !moonBoom.done) finishMoon();
   const m = moon(); if (!m) return;
   if (!freezeNext) m.r0++;
@@ -1637,13 +1641,13 @@ function drawMoon(time) {
   drawOrbTop(cx, cy, m, time);
   const ex = cx + (m ? m.side : 1) * 0.55, ey = cy + 0.35, pulse = 0.5 + 0.5 * Math.sin(time / 300);
   drawOrbEye(ex, ey, time);
-  // laser across the board while it blasts the blocks it pushed off
-  if (moonEntry && moonEntry.beam > 0) {
-    const f = moonEntry.beam / 0.5, toX = m.side > 0 ? W : 0;
-    ctx.globalAlpha = f;
-    ctx.fillStyle = 'rgba(255,60,40,0.35)'; ctx.fillRect(Math.min(ex, toX), m.r0, Math.abs(toX - ex), 3);
-    ctx.strokeStyle = '#ff4a3a'; ctx.lineWidth = 0.22; ctx.beginPath(); ctx.moveTo(ex, ey); ctx.lineTo(toX, m.r0 + 1.5); ctx.stroke();
-    ctx.strokeStyle = '#fff'; ctx.lineWidth = 0.07; ctx.beginPath(); ctx.moveTo(ex, ey); ctx.lineTo(toX, m.r0 + 1.5); ctx.stroke();
+  // death-ray shots at the blocks in its way
+  if (moonEntry) for (const bm of moonEntry.beams) {
+    const f = bm.t / 0.18;
+    ctx.globalAlpha = flick * f; ctx.lineCap = 'round';
+    ctx.strokeStyle = 'rgba(255,60,40,0.35)'; ctx.lineWidth = 0.4; ctx.beginPath(); ctx.moveTo(ex, ey); ctx.lineTo(bm.x, bm.y); ctx.stroke();
+    ctx.strokeStyle = '#ff4a3a'; ctx.lineWidth = 0.16; ctx.beginPath(); ctx.moveTo(ex, ey); ctx.lineTo(bm.x, bm.y); ctx.stroke();
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 0.05; ctx.beginPath(); ctx.moveTo(ex, ey); ctx.lineTo(bm.x, bm.y); ctx.stroke();
     ctx.globalAlpha = flick;
   }
   // the slot: a dark gash in the rim with a pulsing orange glow inside
@@ -1661,11 +1665,6 @@ function drawMoon(time) {
     ctx.restore();
   }
   ctx.restore();
-  // doomed blocks sliding off the far edge
-  if (moonEntry) for (const b of moonEntry.doomed) {
-    const x = b.c + (b.slide || 0);
-    ctx.fillStyle = colorFor(b); roundRect(x + M, b.r + M, 1 - 2 * M, 1 - 2 * M, 0.06); ctx.fill();
-  }
 }
 
 // ---------- the cat ----------
@@ -2407,10 +2406,9 @@ function draw(time) {
     if (it.kind !== 'zapH') bolt(it.c + 0.5, 0, it.c + 0.5, FLOOR, 22, 0.07, a, 0.025, rnd2);
   }
 
-  // blocks (while the moon shoves its way in, pushed blocks are drawn sliding)
+  // blocks
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  const drawList = moonEntry ? S.blocks.map(b => b.slide ? { ...b, c: b.c + b.slide, poly: null } : b) : S.blocks;
-  for (const b of drawList) {
+  for (const b of S.blocks) {
     const p = b.poly || blockPoly(b);
     ctx.beginPath(); ctx.moveTo(p[0][0], p[0][1]); for (let i = 1; i < p.length; i++) ctx.lineTo(p[i][0], p[i][1]); ctx.closePath();
     const sq = b.squash > 0 ? Math.sin(b.squash / 0.25 * Math.PI) * 0.12 : 0;
