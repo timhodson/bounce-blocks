@@ -55,7 +55,7 @@ const STAT_DEFS = [
   ['blocks', 'Blocks destroyed'], ['damage', 'Damage dealt'], ['bestShot', 'Most blocks in one shot'],
   ['clears', 'Board clears'], ['bombs', 'Bombs set off'], ['zaps', 'Lightning strikes'],
   ['portals', 'Portal trips'], ['robots', 'Robots built'], ['ufos', 'UFOs shot down'],
-  ['stolen', 'Balls stolen by UFOs'], ['chains', 'Chain reactions'], ['flamingos', 'Flamingos chased off'], ['eggs', 'Eggs cracked'], ['eaten', 'Balls eaten by flamingos'], ['rockets', 'Rocket balls fired'], ['missiles', 'Missiles fired'], ['beanstalks', 'Beanstalks grown'], ['leaves', 'Bean leaves cleared'], ['goldeggs', 'Golden eggs'], ['cats', 'Cats freed'], ['pats', 'Balls patted by cats'], ['caught', 'Balls caught by cats'], ['time', 'Time played'],
+  ['stolen', 'Balls stolen by UFOs'], ['chains', 'Chain reactions'], ['flamingos', 'Flamingos chased off'], ['eggs', 'Eggs cracked'], ['eaten', 'Balls eaten by flamingos'], ['rockets', 'Rocket balls fired'], ['missiles', 'Missiles fired'], ['beanstalks', 'Beanstalks grown'], ['leaves', 'Bean leaves cleared'], ['goldeggs', 'Golden eggs'], ['moons', 'Doom Orbs destroyed'], ['cats', 'Cats freed'], ['pats', 'Balls patted by cats'], ['caught', 'Balls caught by cats'], ['time', 'Time played'],
 ];
 let shotBlocks = 0;
 function st(key, n = 1) { if (S && S.stats) S.stats[key] = (S.stats[key] || 0) + n; }
@@ -321,6 +321,8 @@ const Sound = (() => {
     pounce: () => ready('pounce', 80) && (noise(0.2, { f: 800, f2: 2400, q: 1, vol: 0.12 }), tone(300, 0.12, { f2: 160, vol: 0.12, when: 0.18 })),
     pat: () => ready('pat', 50) && (tone(520, 0.05, { f2: 760, type: 'triangle', vol: 0.12 }), noise(0.03, { f: 2500, vol: 0.06 })),
     catland: () => noise(0.1, { f: 400, type: 'lowpass', vol: 0.2 }),
+    moon: () => { tone(70, 1.6, { f2: 45, type: 'sawtooth', vol: 0.12 }); noise(1.6, { f: 200, type: 'lowpass', vol: 0.25 }); },
+    laser: () => (tone(1400, 0.45, { f2: 180, type: 'sawtooth', vol: 0.1 }), tone(700, 0.45, { f2: 90, type: 'square', vol: 0.06 })),
     goldegg: () => notes([784, 988, 1175, 1568, 1976], 0.08, { type: 'triangle', vol: 0.1, dur: 0.22 }),
     grow: () => { for (let i = 0; i < 8; i++) tone(220 * Math.pow(1.12, i), 0.18, { type: 'triangle', vol: 0.07, when: i * 0.17 }); noise(1.4, { f: 300, f2: 1200, q: 2, vol: 0.06 }); },
     stomp: () => ready('stomp', 60) && (noise(0.12, { f: 320, type: 'lowpass', vol: 0.25 }), tone(95, 0.12, { f2: 45, vol: 0.22 })),
@@ -436,6 +438,11 @@ function findHit(x, y, vy = 0) {
     if (!b) continue;
     const h = collide(x, y, b.poly);
     if (h && (!best || h.pen > best.pen)) { best = h; best.b = b; }
+  }
+  const mn = moon();
+  if (mn && !mn.dying) {
+    const [cx, cy] = moonCentre(mn), dx = x - cx, dy = y - cy, d = Math.hypot(dx, dy);
+    if (d < MOON_R + R && d > 1e-6) { const pen = MOON_R + R - d; if (!best || pen > best.pen) best = { nx: dx / d, ny: dy / d, pen, b: null }; }
   }
   // fever ledges are one-way: balls pass up through them and only bounce when falling onto them
   if (S.fever && vy > 0) for (const L of S.fever.ledges) {
@@ -964,7 +971,7 @@ function missileBlast(o, b) {
 // ---------- scenes ----------
 // From level 100, and every 50 levels after, a scene takes over for a few turns: one picked at random,
 // never the same one twice running.
-const SCENE_FROM = 100, SCENE_EVERY = 50, SCENES = ['fever', 'beanstalk'];
+const SCENE_FROM = 100, SCENE_EVERY = 50, SCENES = ['fever', 'beanstalk', 'moon'];
 function maybeStartScene() {
   if (S.fever || S.scene || S.level < SCENE_FROM || (S.level - SCENE_FROM) % SCENE_EVERY !== 0) return;
   const pool = SCENES.filter(k => k !== S.lastScene);
@@ -972,7 +979,7 @@ function maybeStartScene() {
 }
 function startScene(kind) {
   S.lastScene = kind;
-  if (kind === 'fever') startFever(); else startBeanstalk();
+  if (kind === 'fever') startFever(); else if (kind === 'moon') startMoon(); else startBeanstalk();
 }
 
 // ---------- beanstalk scene ----------
@@ -1296,6 +1303,186 @@ function drawBeanShape(x, y, s, rot) {
   ctx.fillStyle = '#2f6a1a'; ctx.beginPath(); ctx.ellipse(0, 0.03, 0.04, 0.02, 0, 0, Math.PI * 2); ctx.fill();
   ctx.fillStyle = 'rgba(255,255,255,0.6)'; ctx.beginPath(); ctx.ellipse(-0.05, -0.04, 0.035, 0.018, -0.4, 0, Math.PI * 2); ctx.fill();
   ctx.restore();
+}
+
+// ---------- Doom Orb scene ----------
+// A giant armoured moon, 3x3 cells, shoves its way in from one side. Blocks in its rows are pushed
+// across, and any forced off the far edge are blasted by its laser. It then moves down a row each turn
+// like a giant block; if it reaches the bottom the game is over. Balls bounce off it, except for one
+// glowing slot on its top or sides: get a ball in there and a chain of explosions destroys it and
+// clears the whole board, for 5 Double barrels.
+const MOON_R = 1.42, SLOT_HALF = 0.19, MOON_ENTRY = 1.8, MOON_BOOM = 1.5;
+let moonEntry = null, moonBoom = null;
+function moon() { const sc = S.scene; return sc && sc.kind === 'moon' ? sc : null; }
+function moonCentre(m) {
+  let x = m.c0 + 1.5;
+  if (moonEntry) { const e = Math.min(1, moonEntry.t / MOON_ENTRY), k = 1 - Math.pow(1 - e, 3); x += (1 - k) * -m.side * 4.6; }
+  return [x, m.r0 + 1.5];
+}
+function startMoon() {
+  rebuildMap();
+  const side = chance(0.5) ? 1 : -1;            // 1: comes in from the left
+  const c0 = side > 0 ? 0 : COLS - 3, r0 = 1;
+  // slot: somewhere across the top and down the sides (angles measured with y pointing down)
+  // the slot is somewhere new every time the orb appears
+  let slot, tries = 0;
+  do { slot = -Math.PI - 0.35 + Math.random() * (Math.PI + 0.7); }
+  while (S.lastSlot != null && Math.abs(slot - S.lastSlot) < 1.0 && ++tries < 50);
+  S.lastSlot = slot;
+  S.scene = { kind: 'moon', c0, r0, side, slot };
+  // shove the blocks (and specials) in its rows across; those forced off the far side are doomed
+  const doomed = [];
+  for (const b of [...S.blocks]) {
+    if (b.r < r0 || b.r > r0 + 2) continue;
+    const nc = b.c + side * 3;
+    b.slide = -side * 3;
+    if (nc < 0 || nc >= COLS) { S.blocks.splice(S.blocks.indexOf(b), 1); doomed.push({ ...b, c: nc, slide: -side * 3 }); }
+    else b.c = nc;
+  }
+  S.items = S.items.filter(it => {
+    if (it.r < r0 || it.r > r0 + 2) return true;
+    it.c += side * 3; return it.c >= 0 && it.c < COLS;
+  });
+  for (const rb of S.robots || []) if (rb.r >= r0 && rb.r <= r0 + 2) rb.c = Math.max(0, Math.min(COLS - 1, rb.c + side * 3));
+  rebuildMap();
+  moonEntry = { t: 0, doomed, fired: false };
+  Sound.play('moon');
+  banner = { t: 0, life: 3, title: 'DOOM ORB!', sub: 'Bounce a ball into its glowing slot', hue: 0 };
+}
+function updateMoon(dt) {
+  const m = moon();
+  if (moonEntry) {
+    moonEntry.t += dt;
+    const e = Math.min(1, moonEntry.t / MOON_ENTRY), k = 1 - Math.pow(1 - e, 3);
+    for (const b of S.blocks) if (b.slide) b.slide = (b.slideFrom ??= b.slide) * (1 - k);
+    for (const b of moonEntry.doomed) b.slide = (b.slideFrom ??= b.slide) * (1 - k);
+    if (!moonEntry.fired && e > 0.75 && m) {
+      // laser: blast everything pushed off the edge
+      moonEntry.fired = true; moonEntry.beam = 0.5; Sound.play('laser'); shake = 0.3;
+      for (const b of moonEntry.doomed) { const x = Math.max(0.5, Math.min(W - 0.5, b.c + 0.5)); burst(x, b.r + 0.5, '#ff6a2a', 24); burst(x, b.r + 0.5, '#ffd54a', 10); }
+      setTimeout(() => Sound.play('boom'), 120);
+      moonEntry.doomed = [];
+    }
+    if (moonEntry.beam > 0) moonEntry.beam -= dt;
+    if (e >= 1 && !(moonEntry.beam > 0)) { for (const b of S.blocks) { delete b.slide; delete b.slideFrom; } moonEntry = null; }
+  }
+  if (moonBoom) {
+    const prev = moonBoom.t; moonBoom.t += dt;
+    const [cx, cy] = [moonBoom.x, moonBoom.y];
+    if (Math.floor(moonBoom.t / 0.12) !== Math.floor(prev / 0.12) && moonBoom.t < MOON_BOOM) {
+      const a = Math.random() * 6.28, d = Math.random() * MOON_R;
+      burst(cx + Math.cos(a) * d, cy + Math.sin(a) * d, chance(0.5) ? '#ff6a2a' : '#ffd54a', 18);
+      Sound.play('boom'); shake = 0.25;
+    }
+    if (moonBoom.t >= MOON_BOOM && !moonBoom.done) finishMoon();
+    if (moonBoom.t >= MOON_BOOM + 0.8) moonBoom = null;
+  }
+}
+// a ball that reaches the slot sets off the chain reaction
+function moonSlot(o) {
+  const m = moon(); if (!m || moonEntry || m.dying) return false;
+  const [cx, cy] = moonCentre(m), dx = o.x - cx, dy = o.y - cy, d = Math.hypot(dx, dy);
+  if (d > MOON_R + R) return false;
+  let da = Math.atan2(dy, dx) - m.slot; while (da > Math.PI) da -= 2 * Math.PI; while (da < -Math.PI) da += 2 * Math.PI;
+  if (Math.abs(da) > SLOT_HALF) return false;
+  o.dead = true; m.dying = true;
+  moonBoom = { t: 0, x: cx, y: cy };
+  Sound.play('laser');
+  banner = { t: 0, life: 2, title: 'DIRECT HIT!', sub: 'Chain reaction…', hue: 30 };
+  return true;
+}
+function finishMoon() {
+  moonBoom.done = true;
+  const { x, y } = moonBoom;
+  flashes.push({ c: 0, r: 0, w: W, h: FLOOR, color: '255,230,200', t: 0.5 });
+  for (let i = 0; i < 4; i++) burst(x, y, ['#fff', '#ffd54a', '#ff6a2a', '#aab3c5'][i], 40);
+  shake = 0.8; Sound.play('boom', true);
+  st('moons');
+  S.scene = null;
+  for (const b of [...S.blocks]) damage(b, b.hp);
+  S.barrels = (S.barrels || 0) + 5;
+  banner = { t: 0, life: 3, title: 'DOOM ORB DESTROYED!', sub: 'Board cleared · +5 Double barrels ⇈', clear: true };
+  updateHud();
+}
+// end of turn: finish any explosion, then the moon moves down with the rows
+function moonTurn() {
+  if (moonEntry) { for (const b of S.blocks) { delete b.slide; delete b.slideFrom; } moonEntry = null; }
+  if (moonBoom && !moonBoom.done) finishMoon();
+  const m = moon(); if (!m) return;
+  if (!freezeNext) m.r0++;
+  m.slot += (Math.random() - 0.5) * 0.6;   // it turns a little each turn
+  m.slot = Math.max(-Math.PI - 0.35, Math.min(0.35, m.slot));
+}
+function moonOver() { const m = moon(); return m && m.r0 + 2 >= ROWS; }
+function moonTurnsLeft() { const m = moon(); return m ? Math.max(0, ROWS - 3 - m.r0) : 0; }
+function drawMoon(time) {
+  const m = moon(), boom = moonBoom && !moonBoom.done;
+  if (!m && !boom) return;
+  const [cx, cy] = m ? moonCentre(m) : [moonBoom.x, moonBoom.y];
+  const flick = boom ? (Math.random() < 0.3 ? 0.5 : 1) : 1;
+  ctx.save(); ctx.globalAlpha = flick;
+  // shadow glow
+  const halo = ctx.createRadialGradient(cx, cy, MOON_R * 0.8, cx, cy, MOON_R * 1.25);
+  halo.addColorStop(0, 'rgba(255,80,60,0.25)'); halo.addColorStop(1, 'rgba(255,80,60,0)');
+  ctx.fillStyle = halo; ctx.beginPath(); ctx.arc(cx, cy, MOON_R * 1.25, 0, Math.PI * 2); ctx.fill();
+  // armoured sphere
+  const g = ctx.createRadialGradient(cx - 0.5, cy - 0.6, 0.2, cx, cy, MOON_R);
+  g.addColorStop(0, '#c9cfdb'); g.addColorStop(0.55, '#6c7487'); g.addColorStop(1, '#2a2e3a');
+  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx, cy, MOON_R, 0, Math.PI * 2); ctx.fill();
+  // hex armour plates, turning slowly
+  ctx.save(); ctx.beginPath(); ctx.arc(cx, cy, MOON_R - 0.02, 0, Math.PI * 2); ctx.clip();
+  ctx.strokeStyle = 'rgba(20,24,34,0.55)'; ctx.lineWidth = 0.025;
+  const hs = 0.36, off = (time / 4000) % (hs * 1.5);
+  for (let row = -5; row <= 5; row++) for (let col = -5; col <= 5; col++) {
+    const hx = cx + col * hs * 1.5 + off, hy = cy + row * hs * 1.73 + (col % 2 ? hs * 0.87 : 0);
+    if (Math.hypot(hx - cx, hy - cy) > MOON_R + 0.3) continue;
+    ctx.beginPath();
+    for (let k = 0; k <= 6; k++) { const a = k * Math.PI / 3; const px = hx + Math.cos(a) * hs * 0.95, py = hy + Math.sin(a) * hs * 0.95; k ? ctx.lineTo(px, py) : ctx.moveTo(px, py); }
+    ctx.stroke();
+  }
+  // equator band of lights
+  for (let k = 0; k < 14; k++) {
+    const a = (k / 14) * Math.PI * 2 + time / 1500, x = cx + Math.cos(a) * MOON_R * 0.92;
+    if (Math.sin(a) < 0) continue;
+    ctx.fillStyle = (Math.floor(time / 200) + k) % 3 ? 'rgba(255,200,120,0.8)' : '#fff';
+    ctx.beginPath(); ctx.arc(x, cy + 0.15, 0.035, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.restore();
+  // the red eye, facing across the board
+  const ex = cx + (m ? m.side : 1) * 0.55, ey = cy + 0.35, pulse = 0.5 + 0.5 * Math.sin(time / 300);
+  const eg = ctx.createRadialGradient(ex, ey, 0.02, ex, ey, 0.36);
+  eg.addColorStop(0, '#fff2e0'); eg.addColorStop(0.3, '#ff4a3a'); eg.addColorStop(1, 'rgba(120,0,0,0.9)');
+  ctx.fillStyle = '#1a1c24'; ctx.beginPath(); ctx.arc(ex, ey, 0.38, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = eg; ctx.beginPath(); ctx.arc(ex, ey, 0.3 + 0.03 * pulse, 0, Math.PI * 2); ctx.fill();
+  // laser across the board while it blasts the blocks it pushed off
+  if (moonEntry && moonEntry.beam > 0) {
+    const f = moonEntry.beam / 0.5, toX = m.side > 0 ? W : 0;
+    ctx.globalAlpha = f;
+    ctx.fillStyle = 'rgba(255,60,40,0.35)'; ctx.fillRect(Math.min(ex, toX), m.r0, Math.abs(toX - ex), 3);
+    ctx.strokeStyle = '#ff4a3a'; ctx.lineWidth = 0.22; ctx.beginPath(); ctx.moveTo(ex, ey); ctx.lineTo(toX, m.r0 + 1.5); ctx.stroke();
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 0.07; ctx.beginPath(); ctx.moveTo(ex, ey); ctx.lineTo(toX, m.r0 + 1.5); ctx.stroke();
+    ctx.globalAlpha = flick;
+  }
+  // the slot: a dark gash in the rim with a pulsing orange glow inside
+  if (m && !m.dying) {
+    const a0 = m.slot - SLOT_HALF, a1 = m.slot + SLOT_HALF;
+    ctx.lineCap = 'butt';
+    ctx.strokeStyle = '#0b0604'; ctx.lineWidth = 0.3; ctx.beginPath(); ctx.arc(cx, cy, MOON_R - 0.08, a0, a1); ctx.stroke();
+    ctx.strokeStyle = `rgba(255,${150 + 60 * pulse},40,${0.6 + 0.4 * pulse})`; ctx.lineWidth = 0.1;
+    ctx.beginPath(); ctx.arc(cx, cy, MOON_R - 0.12, a0 + 0.03, a1 - 0.03); ctx.stroke();
+    // little chevrons pointing in, so it's easy to spot
+    const sx = cx + Math.cos(m.slot) * (MOON_R + 0.32 + 0.06 * pulse), sy = cy + Math.sin(m.slot) * (MOON_R + 0.32 + 0.06 * pulse);
+    ctx.save(); ctx.translate(sx, sy); ctx.rotate(m.slot + Math.PI);
+    ctx.strokeStyle = '#ffb347'; ctx.lineWidth = 0.05; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(-0.08, -0.1); ctx.lineTo(0.04, 0); ctx.lineTo(-0.08, 0.1); ctx.stroke();
+    ctx.restore();
+  }
+  ctx.restore();
+  // doomed blocks sliding off the far edge
+  if (moonEntry) for (const b of moonEntry.doomed) {
+    const x = b.c + (b.slide || 0);
+    ctx.fillStyle = colorFor(b); roundRect(x + M, b.r + M, 1 - 2 * M, 1 - 2 * M, 0.06); ctx.fill();
+  }
 }
 
 // ---------- the cat ----------
@@ -1746,6 +1933,7 @@ function drawFlamingo(f, time) {
 
 // ---------- turn flow ----------
 function fire(dx, dy) {
+  if (moonEntry) return;   // wait for the moon to finish arriving
   undoSnap = JSON.stringify(S, strip);
   save();
   st('shots'); shotBlocks = 0; Sound.play('launch');
@@ -1799,12 +1987,13 @@ function endTurn() {
   catTurn();
   if (!S.fever && !S.scene) maybeSpawnUfo();   // one hazard at a time
   beanTurn();
+  moonTurn();
   feverTurn();
   resolveChainFx();
   if (S.chain && !S.blocks.some(b => b.chain && b.chain.id === S.chain.id)) S.chain = null;
   S.stats.maxBalls = Math.max(S.stats.maxBalls || 0, S.balls);
   rebuildMap();
-  mode = S.blocks.some(b => b.r >= ROWS) ? 'over' : 'aim';
+  mode = S.blocks.some(b => b.r >= ROWS) || moonOver() ? 'over' : 'aim';
   save();
   if (mode === 'over') showOver();
   updateHud();
@@ -1856,7 +2045,7 @@ function tick(dt) {
   updateChainFx(dt);
   // robots get at least 3 hops each turn, even if the balls are already back
   // after a board clear, let the celebration play out (fireworks done, banner fading) before the next row arrives
-  const celebrating = rockets.length > 0 || (banner && banner.clear && banner.t < banner.life - 0.6);
+  const celebrating = rockets.length > 0 || !!moonBoom || (banner && banner.clear && banner.t < banner.life - 0.6);
   if (queue === 0 && balls.length === 0 && chainFx.length === 0 && !goldEgg && !beans.length && !celebrating && !(S.robots || []).some(rb => rb.hop || (rb.left > 0 && (rb.hops || 0) < 3))) endTurn();
 }
 
@@ -1868,6 +2057,7 @@ function stepBall(o, h) {
   if (o.x > W - R) { o.x = W - R; o.vx = -Math.abs(o.vx); }
   if (o.y < R) { o.y = R; o.vy = Math.abs(o.vy); }
   if (!o.missile && tractor(o, h)) return;
+  if (S.scene && moonSlot(o)) return;
   for (let k = 0; k < 2; k++) {
     const hit = findHit(o.x, o.y, o.vy);
     if (!hit) break;
@@ -1953,7 +2143,7 @@ function burst(x, y, color, n) {
   if (document.getElementById('status')) return;
   const old = document.getElementById('dblBtn'); if (old) old.remove();   // button from older pages
   const st = document.createElement('style');
-  st.textContent = "  #status { width:100%; max-width:var(--w,480px); display:flex; align-items:center; gap:6px; padding:0 12px 6px; min-height:34px; overflow:hidden; }\n  #chips { display:flex; gap:6px; overflow:hidden; }\n  .chip { display:flex; align-items:center; gap:5px; padding:3px 9px 3px 6px; border-radius:10px; font-size:12px; line-height:1;\n    background:#1d1636; border:1px solid #3a2f5c; color:var(--muted); white-space:nowrap; flex:0 0 auto; }\n  .chip b { font-family:'Russo One', sans-serif; font-weight:400; font-size:14px; color:var(--text); }\n  .chip small { font-size:10px; text-transform:uppercase; letter-spacing:.04em; }\n  .chip .ci { font-size:15px; }\n  #dblBtn { font-weight:400; }\n  #dblBtn.empty { opacity:.4; }\n  #dblBtn.ready { border-color:#ffd54a; color:#ffd54a; box-shadow:0 0 0 1px rgba(255,213,74,.25); }\n  #dblBtn.armed { background:#ffd54a; border-color:#ffd54a; color:#1a1300; }\n  #dblBtn.armed b { color:#1a1300; }\n  .chip.ufo { border-color:#7fdc5c; color:#9dff7a; }\n  .chip.fever { border-color:#ff7eb6; color:#ff9fc9; }\n  .chip.chain { border-color:#b47cff; color:#d6a8ff; }\n  .chip.cat { border-color:#ffc078; color:#ffd3a3; }\n  .chip.bean { border-color:#5fcf4f; color:#9cf07a; }\n  .chip.rocket { border-color:#ff7a3d; color:#ffab7a; }\n  .chip.missile { border-color:#ff5a6e; color:#ff9aa6; }\n";
+  st.textContent = "  #status { width:100%; max-width:var(--w,480px); display:flex; align-items:center; gap:6px; padding:0 12px 6px; min-height:34px; overflow:hidden; }\n  #chips { display:flex; gap:6px; overflow:hidden; }\n  .chip { display:flex; align-items:center; gap:5px; padding:3px 9px 3px 6px; border-radius:10px; font-size:12px; line-height:1;\n    background:#1d1636; border:1px solid #3a2f5c; color:var(--muted); white-space:nowrap; flex:0 0 auto; }\n  .chip b { font-family:'Russo One', sans-serif; font-weight:400; font-size:14px; color:var(--text); }\n  .chip small { font-size:10px; text-transform:uppercase; letter-spacing:.04em; }\n  .chip .ci { font-size:15px; }\n  #dblBtn { font-weight:400; }\n  #dblBtn.empty { opacity:.4; }\n  #dblBtn.ready { border-color:#ffd54a; color:#ffd54a; box-shadow:0 0 0 1px rgba(255,213,74,.25); }\n  #dblBtn.armed { background:#ffd54a; border-color:#ffd54a; color:#1a1300; }\n  #dblBtn.armed b { color:#1a1300; }\n  .chip.ufo { border-color:#7fdc5c; color:#9dff7a; }\n  .chip.fever { border-color:#ff7eb6; color:#ff9fc9; }\n  .chip.chain { border-color:#b47cff; color:#d6a8ff; }\n  .chip.cat { border-color:#ffc078; color:#ffd3a3; }\n  .chip.bean { border-color:#5fcf4f; color:#9cf07a; }\n  .chip.moon { border-color:#ff5a4a; color:#ff9a8a; }\n  .chip.rocket { border-color:#ff7a3d; color:#ffab7a; }\n  .chip.missile { border-color:#ff5a6e; color:#ff9aa6; }\n";
   document.head.appendChild(st);
   document.getElementById('hud').insertAdjacentHTML('afterend', '<div id="status">\n    <button id="dblBtn" class="chip" aria-label="Double barrel: tap to arm"><span class="ci">⇈</span><span><b id="dblN">0</b> <small>Double barrel</small></span></button>\n    <span id="chips"></span>\n  </div>');
 })();
@@ -2032,9 +2222,10 @@ function draw(time) {
     if (it.kind !== 'zapH') bolt(it.c + 0.5, 0, it.c + 0.5, FLOOR, 22, 0.07, a, 0.025, rnd2);
   }
 
-  // blocks
+  // blocks (while the moon shoves its way in, pushed blocks are drawn sliding)
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  for (const b of S.blocks) {
+  const drawList = moonEntry ? S.blocks.map(b => b.slide ? { ...b, c: b.c + b.slide, poly: null } : b) : S.blocks;
+  for (const b of drawList) {
     const p = b.poly || blockPoly(b);
     ctx.beginPath(); ctx.moveTo(p[0][0], p[0][1]); for (let i = 1; i < p.length; i++) ctx.lineTo(p[i][0], p[i][1]); ctx.closePath();
     const sq = b.squash > 0 ? Math.sin(b.squash / 0.25 * Math.PI) * 0.12 : 0;
@@ -2074,6 +2265,7 @@ function draw(time) {
   // items
   for (const it of S.items) drawItem(it, time);
   drawTendrils(time);
+  drawMoon(time);
   for (const bn of beans) drawBeanShape(bn.x, bn.y, 1.4, bn.rot);
   drawGoldEgg();
   drawChain(time);
@@ -2522,7 +2714,7 @@ $('dblBtn').onclick = () => { if (mode === 'aim' && S.barrels > 0) { armed = !ar
 function soundLabel() { $('soundBtn').textContent = Sound.on ? '🔊 Sound: on' : '🔇 Sound: off'; }
 $('soundBtn').onclick = () => { Sound.toggle(); soundLabel(); };
 soundLabel();
-function resetRun() { beans = []; goldEgg = null; wither = null; folding = []; chainFx = []; floats = []; winks = []; abducted = []; rockets = []; balls = []; queue = 0; beams = []; parts = []; flashes = []; aim = null; banner = null; armed = false; }
+function resetRun() { moonEntry = null; moonBoom = null; beans = []; goldEgg = null; wither = null; folding = []; chainFx = []; floats = []; winks = []; abducted = []; rockets = []; balls = []; queue = 0; beams = []; parts = []; flashes = []; aim = null; banner = null; armed = false; }
 
 document.addEventListener('visibilitychange', () => { if (document.hidden && mode === 'run') { /* simulation simply pauses */ } });
 // iOS reports the new size late after a rotation, so measure again a moment later too
@@ -2539,6 +2731,7 @@ function updateStatus() {
   if (!S) return;
   const n = S.barrels || 0, chips = [];
   if (S.scene && S.scene.kind === 'beanstalk') chips.push(['bean', '🌱', S.scene.phase === 'grown' ? S.scene.turns : '?', S.scene.phase === 'grown' ? (S.scene.turns === 1 ? 'turn' : 'turns') : 'find the bean']);
+  if (moon()) chips.push(['moon', '🌑', moonTurnsLeft(), moonTurnsLeft() === 1 ? 'turn left' : 'turns left']);
   if (S.fever) chips.push(['fever', '🦩', S.fever.turns, S.fever.turns === 1 ? 'turn' : 'turns']);
   if (S.ufo && !S.ufo.leaving) chips.push(['ufo', '🛸', S.ufo.turns, S.ufo.turns === 1 ? 'turn' : 'turns']);
   if (S.cat && !S.cat.leave) chips.push(['cat', '🐱', S.cat.turns, S.cat.turns === 1 ? 'turn' : 'turns']);
@@ -2616,6 +2809,7 @@ function frame(t) {
     updateFlamingos(dt);
     updateCat(dt);
     updateBean(dt);
+    updateMoon(dt);
     for (const it of S.items) if (it.born != null && it.born < 1) it.born = Math.min(1, it.born + dt * 3);
     winks = winks.filter(w => {
       const before = w.t; w.t -= dt;
@@ -2631,8 +2825,9 @@ function frame(t) {
 }
 
 if (!load()) newGame();
-// testing: add ?fever or ?beanstalk to the address to start that scene straight away
+// testing: add ?fever, ?beanstalk or ?moon to the address to start that scene straight away
 if (/[?&]fever\b/.test(location.search) && !S.fever && mode === 'aim') { rebuildMap(); startScene('fever'); save(); }
+if (/[?&]moon\b/.test(location.search) && !S.scene && mode === 'aim') { rebuildMap(); startScene('moon'); save(); }
 if (/[?&]beanstalk\b/.test(location.search) && !S.scene && mode === 'aim') { rebuildMap(); startScene('beanstalk'); save(); }
 rebuildMap();
 resize();
