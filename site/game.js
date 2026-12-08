@@ -2331,7 +2331,8 @@ function burst(x, y, color, n) {
   document.head.appendChild(st);
   document.getElementById('hud').insertAdjacentHTML('afterend', '<div id="status">\n    <button id="dblBtn" class="chip" aria-label="Double barrel: tap to arm"><span class="ci">⇈</span><span><b id="dblN">0</b> <small>Double barrel</small></span></button>\n    <span id="chips"></span>\n  </div>');
 })();
-const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+const cv = document.getElementById('c');
+let ctx = cv.getContext('2d');   // let: the help screen icons borrow the drawing code with their own canvas
 let scale = 40, dpr = 1;
 
 function resize() {
@@ -2381,6 +2382,42 @@ function drawBlockBody(b, p) {
   }
 }
 
+function drawBlock(b, time) {
+  const p = b.poly || blockPoly(b);
+  ctx.beginPath(); ctx.moveTo(p[0][0], p[0][1]); for (let i = 1; i < p.length; i++) ctx.lineTo(p[i][0], p[i][1]); ctx.closePath();
+  const sq = b.squash > 0 ? Math.sin(b.squash / 0.25 * Math.PI) * 0.12 : 0;
+  if (sq) { ctx.save(); ctx.translate(0, (b.r + 1) * sq); ctx.scale(1, 1 - sq); }
+  if (b.bomb || b.robot || b.cat) {
+    ctx.fillStyle = b.bomb ? '#3a2410' : b.cat ? '#3a2a1c' : '#26344a'; ctx.fill();
+    ctx.lineWidth = 0.05; ctx.strokeStyle = b.bomb ? '#ffb347' : b.cat ? '#ffc078' : '#8fd3ff'; ctx.stroke();
+  } else if (b.leaf) drawLeafBlock(b);
+  else drawBlockBody(b, p);
+  if (sq) ctx.restore();
+  let [tx, ty] = b.shape === 'tri' ? polyCentroid(p) : [b.c + 0.5, b.r + 0.5];
+  if (b.bomb) {
+    text('💣', b.c + 0.5, b.r + 0.3, 0.26, 'SIZE ' + EMOJI);
+    ty = b.r + 0.68;
+  } else if (b.robot) {
+    text('🤖', b.c + 0.5, b.r + 0.3, 0.26, 'SIZE ' + EMOJI);
+    ty = b.r + 0.68;
+  } else if (b.cat) {
+    text('🐱', b.c + 0.5, b.r + 0.3, 0.26, 'SIZE ' + EMOJI);
+    ty = b.r + 0.68;
+  } else if (b.seed) {
+    const glow = 0.5 + 0.5 * Math.sin(time / 250);
+    ctx.fillStyle = `rgba(160,255,120,${0.15 + 0.2 * glow})`; ctx.beginPath(); ctx.arc(b.c + 0.5, b.r + 0.3, 0.2, 0, Math.PI * 2); ctx.fill();
+    drawBeanShape(b.c + 0.5, b.r + 0.3, 1, -0.3);
+    ty = b.r + 0.68;
+  }
+  const s = String(b.hp);
+  if ((S.robots || []).some(rb => !rb.hop && rb.c === b.c && rb.r === b.r)) {
+    text(s, b.c + 0.5, b.r + 0.8, 0.22, NUM, '#fff');   // robot standing here: number moves to the bottom
+  } else {
+    const sz = s.length > 3 ? 0.24 : b.shape === 'tri' ? 0.26 : 0.34;
+    text(s, tx + 0.015, ty + 0.025, sz, NUM, 'rgba(0,0,0,0.45)');
+    text(s, tx, ty, sz, NUM, '#fff');
+  }
+}
 function draw(time) {
   const sk = shake > 0 ? shake * 0.35 * scale * dpr : 0;
   shx = (Math.random() - 0.5) * sk; shy = (Math.random() - 0.5) * sk;
@@ -2408,42 +2445,7 @@ function draw(time) {
 
   // blocks
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  for (const b of S.blocks) {
-    const p = b.poly || blockPoly(b);
-    ctx.beginPath(); ctx.moveTo(p[0][0], p[0][1]); for (let i = 1; i < p.length; i++) ctx.lineTo(p[i][0], p[i][1]); ctx.closePath();
-    const sq = b.squash > 0 ? Math.sin(b.squash / 0.25 * Math.PI) * 0.12 : 0;
-    if (sq) { ctx.save(); ctx.translate(0, (b.r + 1) * sq); ctx.scale(1, 1 - sq); }
-    if (b.bomb || b.robot || b.cat) {
-      ctx.fillStyle = b.bomb ? '#3a2410' : b.cat ? '#3a2a1c' : '#26344a'; ctx.fill();
-      ctx.lineWidth = 0.05; ctx.strokeStyle = b.bomb ? '#ffb347' : b.cat ? '#ffc078' : '#8fd3ff'; ctx.stroke();
-    } else if (b.leaf) drawLeafBlock(b);
-    else drawBlockBody(b, p);
-    if (sq) ctx.restore();
-    let [tx, ty] = b.shape === 'tri' ? polyCentroid(p) : [b.c + 0.5, b.r + 0.5];
-    if (b.bomb) {
-      text('💣', b.c + 0.5, b.r + 0.3, 0.26, 'SIZE ' + EMOJI);
-      ty = b.r + 0.68;
-    } else if (b.robot) {
-      text('🤖', b.c + 0.5, b.r + 0.3, 0.26, 'SIZE ' + EMOJI);
-      ty = b.r + 0.68;
-    } else if (b.cat) {
-      text('🐱', b.c + 0.5, b.r + 0.3, 0.26, 'SIZE ' + EMOJI);
-      ty = b.r + 0.68;
-    } else if (b.seed) {
-      const glow = 0.5 + 0.5 * Math.sin(time / 250);
-      ctx.fillStyle = `rgba(160,255,120,${0.15 + 0.2 * glow})`; ctx.beginPath(); ctx.arc(b.c + 0.5, b.r + 0.3, 0.2, 0, Math.PI * 2); ctx.fill();
-      drawBeanShape(b.c + 0.5, b.r + 0.3, 1, -0.3);
-      ty = b.r + 0.68;
-    }
-    const s = String(b.hp);
-    if ((S.robots || []).some(rb => !rb.hop && rb.c === b.c && rb.r === b.r)) {
-      text(s, b.c + 0.5, b.r + 0.8, 0.22, NUM, '#fff');   // robot standing here: number moves to the bottom
-    } else {
-      const sz = s.length > 3 ? 0.24 : b.shape === 'tri' ? 0.26 : 0.34;
-      text(s, tx + 0.015, ty + 0.025, sz, NUM, 'rgba(0,0,0,0.45)');
-      text(s, tx, ty, sz, NUM, '#fff');
-    }
-  }
+  for (const b of S.blocks) drawBlock(b, time);
 
   // items
   for (const it of S.items) drawItem(it, time);
@@ -2962,6 +2964,58 @@ function updateLifeChip() {
   lifeShown = key;
 }
 
+// ---------- help screen icons ----------
+// Each icon on the How to play screen is a tiny board drawn by the same code as the game, so it looks
+// and moves the same. While the help is open, each frame swaps in the icon's own canvas and a small
+// stand-in game state, draws, then puts everything back.
+const helpItem = kind => ({ view: 1, setup: () => ({ items: [{ id: 7, c: 0, r: 0, kind }] }) });
+const helpBlock = extra => ({ view: 1, setup: () => ({ blocks: [{ id: 7, c: 0, r: 0, hp: 20, shape: 'sq', ...extra }] }) });
+const HELP_ICONS = {
+  plus: helpItem('plus'), scatter: helpItem('scatter'), fire: helpItem('fire'), life: helpItem('life'),
+  split: helpItem('split'), freeze: helpItem('freeze'), halve: helpItem('halve'), double: helpItem('double'),
+  rocket: helpItem('rocketPU'), steer: helpItem('steerPU'), missile: helpItem('missilePU'),
+  portal: helpItem('portalIn'), hole: helpItem('hole'),
+  // lightning takes turns showing a row, a column and both
+  zap: { ...helpItem('zapH'), tick: (w, t) => { w.items[0].kind = ['zapH', 'zapV', 'zapX'][Math.floor(t / 1500) % 3]; } },
+  robot: helpBlock({ robot: 20 }), cat: helpBlock({ cat: true }), bomb: helpBlock({ bomb: 20, bv: 2 }), bean: helpBlock({ seed: true }),
+  chain: { view: 1, setup: () => ({ blocks: [{ id: 7, c: 0, r: 0, hp: 20, shape: 'sq', chain: { id: 9, n: 1 } }], chain: { id: 9, next: 1, size: 3 } }) },
+  orb: { view: 3.2, setup: () => ({ scene: { kind: 'moon', c0: 0.1, r0: 0.1, side: 1, slot: -Math.PI / 2, seed: 4242 } }) },
+  ufo: { view: 1.6, setup: () => ({ ufo: { x: 0.8, y: 0.55, turns: 0, t: 0 } }) },
+  flamingo: {
+    view: 1.25, setup: () => ({ fever: { ledges: [{ y: 1.17, c0: 0, c1: 0, grow: 1 }] },
+      flamingos: [{ id: 7, li: 0, x: 0.55, dir: 1, hp: 50, maxHp: 50, ate: 0, peck: 0, gulp: 0, hurt: 0 }] }),
+    tick: (w, t) => { const ph = (t / 1000) % 3; w.flamingos[0].peck = ph < 0.6 ? 0.6 - ph : 0; },   // pecks every 3 seconds
+  },
+};
+function drawHelpIcons(time) {
+  const keep = { S, ctx, scale, dpr, cellMap, moonEntry, moonBoom, shx, shy };
+  try {
+    for (const c of document.querySelectorAll('#help canvas[data-icon]')) {
+      const def = HELP_ICONS[c.dataset.icon]; if (!def) continue;
+      const css = c.clientWidth, d = window.devicePixelRatio || 1;
+      if (!css) continue;
+      if (c.width !== Math.round(css * d)) c.width = c.height = Math.round(css * d);
+      def.w ||= { level: 20, blocks: [], items: [], robots: [], flamingos: [], eggs: [], stats: {}, power: {}, ...def.setup() };
+      if (def.tick) def.tick(def.w, time);
+      S = def.w; ctx = c.getContext('2d'); dpr = d; scale = css / def.view; shx = shy = 0; moonEntry = moonBoom = null;
+      rebuildMap();
+      ctx.setTransform(dpr * scale, 0, 0, dpr * scale, 0, 0);
+      const g = ctx.createLinearGradient(0, 0, 0, def.view);
+      g.addColorStop(0, '#2a1052'); g.addColorStop(1, '#1a0d33');
+      ctx.fillStyle = g; ctx.fillRect(0, 0, def.view, def.view);
+      for (const b of S.blocks) drawBlock(b, time);
+      for (const it of S.items) drawItem(it, time);
+      drawChain(time);
+      drawMoon(time);
+      if (S.ufo) { drawBeam(S.ufo, time); drawUfo(S.ufo, time); }
+      drawLedges(time);
+      for (const f of S.flamingos) drawFlamingo(f, time);
+    }
+  } finally {
+    ({ S, ctx, scale, dpr, cellMap, moonEntry, moonBoom, shx, shy } = keep);
+  }
+}
+
 // ---------- main loop ----------
 let last = performance.now();
 function frame(t) {
@@ -3021,6 +3075,7 @@ function frame(t) {
   updateStatus();
   updateLifeChip();
   draw(t);
+  if ($('help').classList.contains('show')) drawHelpIcons(t);
   requestAnimationFrame(frame);
 }
 
