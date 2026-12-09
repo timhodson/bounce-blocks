@@ -56,7 +56,7 @@ const STAT_DEFS = [
   ['blocks', 'Blocks destroyed'], ['damage', 'Damage dealt'], ['bestShot', 'Most blocks in one shot'],
   ['clears', 'Board clears'], ['bombs', 'Bombs set off'], ['zaps', 'Lightning strikes'],
   ['portals', 'Portal trips'], ['robots', 'Robots built'], ['ufos', 'UFOs shot down'],
-  ['stolen', 'Balls stolen by UFOs'], ['chains', 'Chain reactions'], ['flamingos', 'Flamingos chased off'], ['eggs', 'Eggs cracked'], ['eaten', 'Balls eaten by flamingos'], ['rockets', 'Rocket balls fired'], ['missiles', 'Missiles fired'], ['beanstalks', 'Beanstalks grown'], ['leaves', 'Bean leaves cleared'], ['goldeggs', 'Golden eggs'], ['moons', 'Doom Orbs destroyed'], ['cats', 'Cats freed'], ['pats', 'Balls patted by cats'], ['caught', 'Balls caught by cats'], ['time', 'Time played'],
+  ['stolen', 'Balls stolen by UFOs'], ['chains', 'Chain reactions'], ['flamingos', 'Flamingos chased off'], ['eggs', 'Eggs cracked'], ['eaten', 'Balls eaten by flamingos'], ['rockets', 'Rocket balls fired'], ['missiles', 'Missiles fired'], ['beanstalks', 'Beanstalks grown'], ['leaves', 'Bean leaves cleared'], ['goldeggs', 'Golden eggs'], ['moons', 'Doom Orbs destroyed'], ['printers', 'Printers jammed'], ['cats', 'Cats freed'], ['pats', 'Balls patted by cats'], ['caught', 'Balls caught by cats'], ['time', 'Time played'],
 ];
 let shotBlocks = 0;
 function st(key, n = 1) { if (S && S.stats) S.stats[key] = (S.stats[key] || 0) + n; }
@@ -131,8 +131,9 @@ function pickWeighted(list) {
 
 function spawnRow() {
   const L = S.level;
-  const cols = [...Array(COLS).keys()].sort(() => Math.random() - 0.5);
-  const nBlocks = Math.min(6, 2 + rnd(3) + (L > 15 ? 1 : 0) + (L > 40 ? 1 : 0));
+  // while the 3D printer is working, nothing new arrives in its columns
+  const cols = [...Array(COLS).keys()].filter(c => !inPrinterZone(c, 0)).sort(() => Math.random() - 0.5);
+  const nBlocks = Math.min(6, cols.length - 1, 2 + rnd(3) + (L > 15 ? 1 : 0) + (L > 40 ? 1 : 0));
   let i = 0;
   for (; i < nBlocks; i++) {
     const c = cols[i];
@@ -156,7 +157,7 @@ function spawnRow() {
   S.items.push({ id: S.nextId++, c: cols[i++], r: 0, kind: 'plus' });
   // specials
   const nSpecial = (chance(Math.min(0.75, 0.35 + L * 0.01)) ? 1 : 0) + (L > 20 && chance(0.25) ? 1 : 0);
-  for (let k = 0; k < nSpecial && i < COLS; k++) {
+  for (let k = 0; k < nSpecial && i < cols.length; k++) {
     const table = [
       ['zapH', 10], ['zapV', 10], ['zapX', L > 10 ? 4 : 0], ['scatter', 8], ['fire', 7],
       ['life', 6], ['split', 6], ['freeze', L > 6 ? 3 : 0], ['halve', L > 5 ? 4 : 0],
@@ -184,7 +185,7 @@ function spawnPortals(c) {
   S.items.push({ id: S.nextId++, c, r: 0, kind: 'portalIn' });
   const free = [];
   for (let r = 1; r <= ROWS - 4; r++) for (let x = 0; x < COLS; x++) {
-    if (!S.blocks.some(b => b.c === x && b.r === r) && !S.items.some(it => it.c === x && it.r === r)) free.push([x, r]);
+    if (!S.blocks.some(b => b.c === x && b.r === r) && !S.items.some(it => it.c === x && it.r === r) && !inPrinterZone(x, r) && !inPrint(x, r)) free.push([x, r]);
   }
   const n = chance(0.3) ? 2 : 1;
   for (let k = 0; k < n && free.length; k++) {
@@ -331,6 +332,11 @@ const Sound = (() => {
     undo: () => ready(null, 0, true) && tone(800, 0.09, { f2: 480, vol: 0.08 }),
     arm: () => ready(null, 0, true) && tone(600, 0.12, { f2: 1200, type: 'square', vol: 0.05 }),
     wink: () => ready('wink', 60, true) && tone(1500, 0.28, { f2: 260, vol: 0.08 }),
+    // 3D printer: lowered in on a whine, a stepper-motor buzz each pass, a chime when done, grinding when jammed
+    printerIn: () => (tone(160, 1.4, { f2: 420, type: 'sawtooth', vol: 0.05 }), noise(1.4, { f: 400, f2: 1200, q: 2, vol: 0.05 })),
+    printPass: () => ready('printPass', 120) && (tone(190, 0.09, { type: 'square', vol: 0.03 }), tone(285, 0.07, { type: 'square', vol: 0.025, when: 0.08 })),
+    printDone: () => notes([660, 880, 1320], 0.1, { type: 'triangle', vol: 0.1, dur: 0.16 }),
+    jam: () => (crackle(0.9, { vol: 0.25, f: 900, density: 120, hpf: 300 }), tone(120, 0.9, { f2: 70, type: 'sawtooth', vol: 0.1, vib: 25 })),
   };
   // the UFO's beam hums while balls are flying
   function setHum(active) {
@@ -444,6 +450,11 @@ function findHit(x, y, vy = 0) {
   if (mn && !mn.dying) {
     const [cx, cy] = moonCentre(mn), dx = x - cx, dy = y - cy, d = Math.hypot(dx, dy);
     if (d < MOON_R + R && d > 1e-6) { const pen = MOON_R + R - d; if (!best || pen > best.pen) best = { nx: dx / d, ny: dy / d, pen, b: null }; }
+  }
+  const pp = printPoly();
+  if (pp && x > PR_C0 - 1 && x < PR_C1 + 1) {
+    const h = collide(x, y, pp);
+    if (h && (!best || h.pen > best.pen)) { best = h; best.b = null; best.print = true; }
   }
   // fever ledges are one-way: balls pass up through them and only bounce when falling onto them
   if (S.fever && vy > 0) for (const L of S.fever.ledges) {
@@ -984,7 +995,7 @@ function missileBlast(o, b) {
 // ---------- scenes ----------
 // From level 50, and every 50 levels after, a scene takes over for a few turns: one picked at random,
 // never the same one twice running.
-const SCENE_FROM = 50, SCENE_EVERY = 50, SCENES = ['fever', 'beanstalk', 'moon'];
+const SCENE_FROM = 50, SCENE_EVERY = 50, SCENES = ['fever', 'beanstalk', 'moon', 'printer'];
 function maybeStartScene() {
   if (S.fever || S.scene || S.level < SCENE_FROM || (S.level - SCENE_FROM) % SCENE_EVERY !== 0) return;
   const pool = SCENES.filter(k => k !== S.lastScene);
@@ -992,7 +1003,7 @@ function maybeStartScene() {
 }
 function startScene(kind) {
   S.lastScene = kind;
-  if (kind === 'fever') startFever(); else if (kind === 'moon') startMoon(); else startBeanstalk();
+  if (kind === 'fever') startFever(); else if (kind === 'moon') startMoon(); else if (kind === 'printer') startPrinter(); else startBeanstalk();
 }
 
 // ---------- beanstalk scene ----------
@@ -1667,6 +1678,239 @@ function drawMoon(time) {
   ctx.restore();
 }
 
+// ---------- 3D printer scene ----------
+// A giant 3D printer drops onto the middle three columns and prints a 3-wide, 2-tall block. While balls
+// are flying the print head sweeps across, and every pass adds to the block's number and builds it a
+// layer higher. Wear the number down to zero before the print is finished and the printer jams and blows
+// up (+1 Double barrel, +5 balls). If the print finishes, the block drops into play with whatever number
+// it has left and moves down with the rest. No new blocks arrive in those columns while it prints.
+const PR_C0 = 2, PR_C1 = 5, PR_R0 = 1, PR_BED = 3;            // build area: columns 2-4, rows 1-2
+const PR_PASSES = 30, PR_PASS_TIME = 0.7, PR_ENTRY = 1.6, PR_JAM = 1.0;
+let printerEntry = null, printerBoom = null, printerLeave = null;
+function printer() { const sc = S.scene; return sc && sc.kind === 'printer' ? sc : null; }
+function printAdd() { return Math.max(2, Math.round(S.balls * 0.06)); }
+function printing() { const p = printer(); return p && !p.done && !p.jammed ? p : null; }
+function inPrint(c, r) { const p = printer(); return !!p && !!p.done && c >= PR_C0 && c < PR_C1 && r >= p.r0 && r < p.r0 + 2; }
+function inPrinterZone(c, r) { return !!printing() && c >= PR_C0 && c < PR_C1 && r <= PR_BED; }
+function startPrinter() {
+  rebuildMap();
+  // whatever is in the way is knocked aside by the landing
+  const inWay = (c, r) => c >= PR_C0 && c < PR_C1 && r <= PR_BED;
+  for (const b of S.blocks.filter(b => inWay(b.c, b.r))) { burst(b.c + 0.5, b.r + 0.5, colorFor(b), 10); S.blocks.splice(S.blocks.indexOf(b), 1); }
+  S.items = S.items.filter(it => !inWay(it.c, it.r));
+  S.robots = (S.robots || []).filter(rb => !inWay(rb.c, rb.r));
+  if (S.chain && !S.blocks.some(b => b.chain && b.chain.id === S.chain.id)) S.chain = null;
+  prunePortals();
+  S.scene = { kind: 'printer', passes: 0, hp: Math.round(S.level * 1.5), dir: 1, passT: 0 };
+  rebuildMap();
+  printerEntry = { t: 0 }; printerBoom = null; printerLeave = null;
+  Sound.play('printerIn');
+  banner = { t: 0, life: 3, title: '3D PRINTER!', sub: 'Hit its block down to 0 before the print is done', hue: 150 };
+}
+// top of the printed part: a thin first layer, a full block once all passes are done
+function printTop(p) {
+  if (p.done) return p.r0 + M;
+  const f = Math.min(1, (p.passes + 1) / (PR_PASSES + 1));
+  return PR_R0 + 2 - M - (2 - 2 * M) * f;
+}
+function printBottom(p) { return p.done ? p.r0 + 2 - M : PR_R0 + 2 - M; }
+function printPoly() {
+  const p = printer(); if (!p || printerEntry || (printerBoom && printerBoom.t >= PR_JAM)) return null;
+  const y0 = printTop(p), y1 = printBottom(p);
+  return y1 - y0 < 0.02 ? null : [[PR_C0 + M, y0], [PR_C1 - M, y0], [PR_C1 - M, y1], [PR_C0 + M, y1]];
+}
+function printHeadX(p) {
+  const u = Math.min(1, p.passT), e = u * u * (3 - 2 * u), a = PR_C0 + 0.12, b = PR_C1 - 0.12;
+  return p.dir > 0 ? a + (b - a) * e : b - (b - a) * e;
+}
+// fixed step, only while balls are flying: the head sweeps and each finished pass adds to the block
+function printerTick(dt) {
+  const p = printing(); if (!p || printerEntry) return;
+  p.passT += dt / PR_PASS_TIME;
+  if (p.passT < 1) return;
+  p.passT = 0; p.dir = -p.dir; p.passes++;
+  const add = printAdd(); p.hp += add; p.pop = 1;
+  Sound.play('printPass');
+  floatText(printHeadX(p), printTop(p) - 0.55, '+' + add, '#ffb347');
+  if (p.passes >= PR_PASSES) {
+    p.done = true; p.r0 = PR_R0; delete p.pop;
+    printerLeave = { t: 0 };
+    Sound.play('printDone');
+    banner = { t: 0, life: 2.6, title: 'PRINT COMPLETE', sub: `A ${p.hp} block drops into play`, hue: 30 };
+  }
+}
+function printHit(n) {
+  const p = printer(); if (!p || p.jammed) return;
+  st('damage', Math.min(n, Math.max(0, p.hp)));
+  p.hp -= n; p.flash = 0.12;
+  if (p.hp > 0) return;
+  p.hp = 0;
+  if (p.done) {   // the finished print is broken up like any other block
+    burst((PR_C0 + PR_C1) / 2, p.r0 + 1, '#ff9a3d', 30); burst((PR_C0 + PR_C1) / 2, p.r0 + 1, '#fff', 12);
+    shake = 0.3; Sound.play('boom'); st('blocks'); shotBlocks++;
+    S.scene = null; printerLeave = null;
+    return;
+  }
+  p.jammed = true; printerBoom = { t: 0 };
+  shake = 0.4; Sound.play('jam');
+  floatText(printHeadX(p), printTop(p) - 0.5, 'JAM!', '#ff6a5a');
+}
+// animation (entry, grinding jam, explosion, the empty printer lifting away)
+function updatePrinter(dt) {
+  const p = printer();
+  if (p && p.flash > 0) p.flash -= dt;
+  if (p && p.pop > 0) p.pop -= dt * 4;
+  if (printerEntry && (printerEntry.t += dt) >= PR_ENTRY) { printerEntry = null; shake = 0.25; Sound.play('stomp'); }
+  if (printerLeave && (printerLeave.t += dt) > 3.5) printerLeave = null;
+  if (printerBoom) {
+    const b = printerBoom, prev = b.t; b.t += dt;
+    if (b.t < PR_JAM && p && Math.random() < dt * 30) {
+      const x = printHeadX(p) + (Math.random() - 0.5) * 0.2, y = printTop(p) - 0.1;
+      parts.push({ x, y, vx: (Math.random() - 0.5) * 4, vy: -1 - Math.random() * 2, t: 0.4, color: Math.random() < 0.7 ? '#ffd54a' : '#9aa3b5', spark: true });
+    }
+    if (prev < PR_JAM && b.t >= PR_JAM) finishPrinter();
+    if (b.t >= PR_JAM + 1.2) { printerBoom = null; if (printer()) S.scene = null; }
+  }
+}
+function finishPrinter() {
+  if (!printerBoom || printerBoom.done) return;
+  printerBoom.done = true; printerBoom.t = Math.max(printerBoom.t, PR_JAM);
+  const cx = (PR_C0 + PR_C1) / 2;
+  for (let i = 0; i < 6; i++) burst(PR_C0 + Math.random() * 3, 0.4 + Math.random() * 2.6, ['#ff6a2a', '#ffd54a', '#c9d1de', '#ff9a3d'][i % 4], 22);
+  flashes.push({ c: PR_C0 - 0.5, r: 0, w: PR_C1 - PR_C0 + 1, h: PR_BED + 0.5, color: '255,200,120', t: 0.4 });
+  shake = 0.7; Sound.play('boom', true);
+  st('printers');
+  S.barrels = (S.barrels || 0) + 1; S.balls += 5;
+  banner = { t: 0, life: 3, title: 'PRINTER JAMMED!', sub: '+1 Double barrel ⇈ · +5 balls', clear: true };
+  updateHud();
+}
+// end of each turn: a finished print moves down a row like a block
+function printerTurn() {
+  if (printerEntry) printerEntry = null;
+  if (printerBoom) { finishPrinter(); printerBoom = null; if (printer()) S.scene = null; }
+  const p = printer(); if (!p) return;
+  if (p.done && !freezeNext) p.r0++;
+}
+function printerOver() { const p = printer(); return !!p && p.done && p.r0 + 1 >= ROWS; }
+
+// layer 'back' (frame, bed, gantry bar) is drawn behind the blocks, 'front' (the print and the head) over them
+function drawPrinter(time, live = mode === 'run', layer = 'both') {
+  const p = printer();
+  const leaving = printerLeave ? printerLeave.t : 0;
+  if (!p && !leaving) return;
+  // the printer frame: dropping in, shaking while jammed, falling apart after the blast, lifting away when done
+  let drop = 0, alpha = 1, jx = 0;
+  if (printerEntry) drop = -(1 - (1 - Math.pow(1 - Math.min(1, printerEntry.t / PR_ENTRY), 3))) * 4.5;
+  if (leaving) drop = leaving < 0.8 ? 0 : -Math.pow(leaving - 0.8, 2) * 2.2;
+  const boomT = printerBoom ? printerBoom.t - PR_JAM : -1;
+  if (printerBoom && boomT < 0) jx = (Math.random() - 0.5) * 0.08;
+  if (boomT >= 0) { alpha = Math.max(0, 1 - boomT * 1.6); drop = boomT * boomT * 3; }
+  const working = p && !p.done;
+  const showFrame = alpha > 0 && (working || leaving);
+  const frac = p ? (p.done ? 1 : Math.min(1, (p.passes + 1) / (PR_PASSES + 1))) : 1;
+  const active = live && p && !p.done && !p.jammed && !printerEntry;
+  const err = p && p.jammed;
+  if (showFrame && layer !== 'front') {
+    ctx.save(); ctx.translate(jx, drop); ctx.globalAlpha = alpha;
+    for (const x of [PR_C0 - 0.3, PR_C1 + 0.12]) {   // posts
+      const g = ctx.createLinearGradient(x, 0, x + 0.18, 0);
+      g.addColorStop(0, '#5d6678'); g.addColorStop(0.45, '#c9d1de'); g.addColorStop(1, '#4a5263');
+      ctx.fillStyle = g; ctx.fillRect(x, 0.3, 0.18, PR_BED - 0.05);
+      ctx.fillStyle = 'rgba(0,0,0,0.35)'; for (let y = 0.6; y < PR_BED + 0.1; y += 0.32) ctx.fillRect(x + 0.07, y, 0.04, 0.16);
+    }
+    const tb = ctx.createLinearGradient(0, 0.02, 0, 0.52);   // top beam
+    tb.addColorStop(0, '#3a4152'); tb.addColorStop(1, '#1f2430');
+    ctx.fillStyle = tb; roundRect(PR_C0 - 0.5, 0.02, PR_C1 - PR_C0 + 1, 0.5, 0.08); ctx.fill();
+    ctx.strokeStyle = '#6d7891'; ctx.lineWidth = 0.025; ctx.stroke();
+    ctx.fillStyle = '#0b1a14'; roundRect(2.4, 0.08, 2.2, 0.38, 0.05); ctx.fill();   // screen
+    ctx.strokeStyle = err ? '#ff5a4a' : '#3dff9a'; ctx.lineWidth = 0.02; ctx.stroke();
+    const scr = err ? (Math.floor(time / 180) % 2 ? 'ERROR: JAMMED' : '') : (!p || p.done) ? 'DONE ✓' : `PRINTING ${Math.floor(frac * 100)}%`;
+    if (scr) text(scr, 3.5, 0.21, 0.16, NUM, err ? '#ff6a5a' : '#5dffa8');
+    ctx.fillStyle = 'rgba(61,255,154,0.2)'; ctx.fillRect(2.55, 0.34, 1.9, 0.06);
+    ctx.fillStyle = err ? '#ff5a4a' : '#3dff9a'; ctx.fillRect(2.55, 0.34, 1.9 * frac, 0.06);
+    const sx = PR_C0 - 0.12, sy = 0.27, spin = active ? time / 300 : 0;   // filament spool
+    ctx.fillStyle = '#ff9a3d'; ctx.beginPath(); ctx.arc(sx, sy, 0.22, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#c2621a'; ctx.lineWidth = 0.02; for (let r = 0.1; r < 0.22; r += 0.045) { ctx.beginPath(); ctx.arc(sx, sy, r, 0, Math.PI * 2); ctx.stroke(); }
+    ctx.fillStyle = '#2a2f3a'; ctx.beginPath(); ctx.arc(sx, sy, 0.09, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#9aa3b5'; ctx.lineWidth = 0.025;
+    for (let i = 0; i < 3; i++) { const a = spin + i * 2.09; ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(sx + Math.cos(a) * 0.09, sy + Math.sin(a) * 0.09); ctx.stroke(); }
+    const bg = ctx.createLinearGradient(0, PR_BED, 0, PR_BED + 0.24);   // heated bed
+    bg.addColorStop(0, '#59606e'); bg.addColorStop(1, '#2a2f3a');
+    ctx.fillStyle = bg; roundRect(PR_C0 - 0.35, PR_BED, PR_C1 - PR_C0 + 0.7, 0.22, 0.04); ctx.fill();
+    ctx.fillStyle = `rgba(255,110,50,${0.5 + 0.2 * Math.sin(time / 400)})`; ctx.fillRect(PR_C0 - 0.25, PR_BED + 0.02, PR_C1 - PR_C0 + 0.5, 0.035);
+    ctx.fillStyle = Math.floor(time / 500) % 2 ? '#ff3a2a' : '#5a1510'; ctx.beginPath(); ctx.arc(PR_C1 + 0.22, PR_BED + 0.13, 0.035, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+  }
+  // the block itself
+  if (layer !== 'back' && p && !(boomT >= 0) && !printerEntry) {
+    const x0 = PR_C0 + M, x1 = PR_C1 - M, y0 = printTop(p), y1 = printBottom(p);
+    if (y1 - y0 > 0.02) {
+      // same look as a normal block, with the shading stretched over its full height
+      const [h, sat, l0, t] = blockTone({ hp: Math.max(0, p.hp) }), l = l0 + (p.flash > 0 ? 18 : 0);
+      const g = ctx.createLinearGradient(0, y0, 0, y1);
+      g.addColorStop(0, `hsl(${h},${sat}%,${Math.min(85, l + 14)}%)`); g.addColorStop(0.55, `hsl(${h},${sat}%,${l}%)`); g.addColorStop(1, `hsl(${h},${sat}%,${Math.max(8, l - 14)}%)`);
+      ctx.save();
+      if (t > 0.6) { ctx.shadowColor = `hsl(${h},100%,60%)`; ctx.shadowBlur = (t - 0.6) * 0.5 * scale * dpr; }
+      roundRect(x0, y0, x1 - x0, y1 - y0, 0.06); ctx.fillStyle = g; ctx.fill(); ctx.restore();
+      roundRect(x0, y0, x1 - x0, y1 - y0, 0.06); ctx.lineWidth = 0.045; ctx.strokeStyle = `hsl(${h},${sat}%,${Math.min(88, l + 26)}%)`; ctx.stroke();
+      ctx.save(); ctx.beginPath(); ctx.rect(x0, y0, x1 - x0, y1 - y0); ctx.clip();
+      ctx.strokeStyle = 'rgba(0,0,0,0.13)'; ctx.lineWidth = 0.012;   // layer lines
+      for (let y = y1 - 0.06; y > y0; y -= 0.06) { ctx.beginPath(); ctx.moveTo(x0, y); ctx.lineTo(x1, y); ctx.stroke(); }
+      if (!p.done) {   // infill on the unfinished top layer
+        ctx.beginPath(); ctx.rect(x0, y0, x1 - x0, 0.16); ctx.clip();
+        ctx.fillStyle = 'rgba(10,6,24,0.55)'; ctx.fillRect(x0, y0, x1 - x0, 0.16);
+        ctx.strokeStyle = `hsl(${h},${sat}%,${Math.min(85, l + 10)}%)`; ctx.lineWidth = 0.02;
+        for (let x = x0 - 0.3; x < x1 + 0.3; x += 0.14) {
+          ctx.beginPath(); ctx.moveTo(x, y0); ctx.lineTo(x + 0.16, y0 + 0.16); ctx.stroke();
+          ctx.beginPath(); ctx.moveTo(x + 0.16, y0); ctx.lineTo(x, y0 + 0.16); ctx.stroke();
+        }
+      }
+      ctx.restore();
+      const s = String(Math.max(0, p.hp)), mid = (y0 + y1) / 2 + (p.done ? 0 : 0.06);
+      const sz = Math.min(0.62, Math.max(0.2, (y1 - y0) * 0.55)) * (1 + 0.12 * Math.max(0, p.pop || 0));
+      text(s, 3.5 + 0.02, mid + 0.03, sz, NUM, 'rgba(0,0,0,0.45)');
+      text(s, 3.5, mid, sz, NUM, '#fff');
+    }
+  }
+  // gantry bar and print head, riding just above the printed top
+  if (showFrame) {
+    const gy = (p && !p.done ? printTop(p) - 0.42 : 0.82) + drop;
+    const hx = p && !p.done ? printHeadX(p) : 3.5;
+    ctx.save(); ctx.translate(jx, 0); ctx.globalAlpha = alpha;
+    if (layer !== 'front') {
+      const gb = ctx.createLinearGradient(0, gy - 0.06, 0, gy + 0.06);
+      gb.addColorStop(0, '#c9d1de'); gb.addColorStop(1, '#4a5263');
+      ctx.fillStyle = gb; ctx.fillRect(PR_C0 - 0.3, gy - 0.06, PR_C1 - PR_C0 + 0.6, 0.12);
+    }
+    if (layer === 'back') { ctx.restore(); return; }
+    ctx.strokeStyle = 'rgba(255,154,61,0.75)'; ctx.lineWidth = 0.035;   // filament feed
+    ctx.beginPath(); ctx.moveTo(PR_C0 - 0.12, 0.27 + drop); ctx.bezierCurveTo(PR_C0 + 0.3, 0.7 + drop, hx - 0.4, gy - 0.6, hx, gy - 0.16); ctx.stroke();
+    ctx.translate(hx, gy);
+    const cg = ctx.createLinearGradient(-0.25, 0, 0.25, 0);
+    cg.addColorStop(0, '#2c3140'); cg.addColorStop(0.5, '#4b5366'); cg.addColorStop(1, '#22262f');
+    ctx.fillStyle = cg; roundRect(-0.25, -0.18, 0.5, 0.32, 0.05); ctx.fill();
+    ctx.strokeStyle = '#7b879b'; ctx.lineWidth = 0.02; ctx.stroke();
+    ctx.fillStyle = '#12151c'; ctx.beginPath(); ctx.arc(0, -0.02, 0.11, 0, Math.PI * 2); ctx.fill();   // fan
+    ctx.fillStyle = '#5d6678';
+    const fs = active ? time / 40 : time / 400;
+    for (let i = 0; i < 5; i++) { const a = fs + i * 1.2566; ctx.beginPath(); ctx.ellipse(Math.cos(a) * 0.055, -0.02 + Math.sin(a) * 0.055, 0.045, 0.018, a, 0, Math.PI * 2); ctx.fill(); }
+    ctx.fillStyle = '#c0782f'; ctx.fillRect(-0.09, 0.14, 0.18, 0.1);   // heater block and nozzle
+    ctx.fillStyle = '#e0b04a'; ctx.beginPath(); ctx.moveTo(-0.06, 0.24); ctx.lineTo(0.06, 0.24); ctx.lineTo(0.015, 0.33); ctx.lineTo(-0.015, 0.33); ctx.closePath(); ctx.fill();
+    if (active) {
+      const g = ctx.createRadialGradient(0, 0.34, 0, 0, 0.34, 0.12);
+      g.addColorStop(0, 'rgba(255,220,120,0.95)'); g.addColorStop(1, 'rgba(255,120,40,0)');
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0.34, 0.12, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.restore();
+    if (active) {   // the hot line being laid this pass
+      const ty = printTop(p) + 0.02, from = p.dir > 0 ? PR_C0 + 0.12 : PR_C1 - 0.12;
+      ctx.save(); ctx.shadowColor = '#ffb347'; ctx.shadowBlur = 0.15 * scale * dpr;
+      ctx.strokeStyle = '#ffd27a'; ctx.lineWidth = 0.035; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(from, ty); ctx.lineTo(hx, ty); ctx.stroke(); ctx.restore();
+    }
+  }
+}
+
 // ---------- the cat ----------
 // A rare cat block. Break it and a cat drops out, twists upright in mid-air and lands on its feet.
 // For a few turns it prowls the floor and plays with the balls coming back down: some it pats back
@@ -2115,7 +2359,7 @@ function drawFlamingo(f, time) {
 
 // ---------- turn flow ----------
 function fire(dx, dy) {
-  if (moonEntry) return;   // wait for the moon to finish arriving
+  if (moonEntry || printerEntry) return;   // wait for the moon or printer to finish arriving
   undoSnap = JSON.stringify(S, strip);
   save();
   st('shots'); shotBlocks = 0; Sound.play('launch');
@@ -2171,12 +2415,13 @@ function endTurn() {
   if (!S.fever && !S.scene) maybeSpawnUfo();   // one hazard at a time
   beanTurn();
   moonTurn();
+  printerTurn();
   feverTurn();
   resolveChainFx();
   if (S.chain && !S.blocks.some(b => b.chain && b.chain.id === S.chain.id)) S.chain = null;
   S.stats.maxBalls = Math.max(S.stats.maxBalls || 0, S.balls);
   rebuildMap();
-  mode = S.blocks.some(b => b.r >= ROWS) || moonOver() ? 'over' : 'aim';
+  mode = S.blocks.some(b => b.r >= ROWS) || moonOver() || printerOver() ? 'over' : 'aim';
   save();
   if (mode === 'over') showOver();
   updateHud();
@@ -2227,9 +2472,10 @@ function tick(dt) {
   }
   balls = balls.filter(o => !o.dead && !o.done);
   updateChainFx(dt);
+  printerTick(dt);
   // robots get at least 3 hops each turn, even if the balls are already back
   // after a board clear, let the celebration play out (fireworks done, banner fading) before the next row arrives
-  const celebrating = rockets.length > 0 || !!moonBoom || (banner && banner.clear && banner.t < banner.life - 0.6);
+  const celebrating = rockets.length > 0 || !!moonBoom || !!printerBoom || (banner && banner.clear && banner.t < banner.life - 0.6);
   if (queue === 0 && balls.length === 0 && chainFx.length === 0 && !goldEgg && !beans.length && !celebrating && !(S.robots || []).some(rb => rb.hop || (rb.left > 0 && (rb.hops || 0) < 3))) endTurn();
 }
 
@@ -2250,6 +2496,10 @@ function stepBall(o, h) {
     if (vn < 0) {
       o.vx -= 2 * vn * hit.nx; o.vy -= 2 * vn * hit.ny;
       fixAngle(o);
+      if (hit.print) {   // the 3D printer's block
+        if (o.missile) { o.dead = true; burst(o.x, o.y, '#ff5a5a', 16); Sound.play('missile'); printHit(rocketPower() * 2); return; }
+        o.color = '#ffb347'; Sound.play('hit', 0.6); printHit(o.power); continue;
+      }
       if (!hit.b) { Sound.play('hit', 0.9); continue; }   // a fever ledge: just bounce
       if (o.missile) { missileBlast(o, hit.b); return; }
       if (o.rocket) burst(o.x, o.y, '#ffb347', 5);
@@ -2428,7 +2678,7 @@ function draw(time) {
 
   // danger row
   ctx.fillStyle = 'rgba(255,60,90,0.07)'; ctx.fillRect(0, ROWS - 1, W, 1);
-  if (S.blocks.some(b => b.r === ROWS - 1)) {
+  if (S.blocks.some(b => b.r === ROWS - 1) || (printer() && printer().done && printer().r0 + 1 === ROWS - 1)) {
     ctx.fillStyle = `rgba(255,60,90,${0.12 + 0.08 * Math.sin(time / 150)})`; ctx.fillRect(0, ROWS - 1, W, 1);
   }
 
@@ -2443,6 +2693,7 @@ function draw(time) {
     if (it.kind !== 'zapH') bolt(it.c + 0.5, 0, it.c + 0.5, FLOOR, 22, 0.07, a, 0.025, rnd2);
   }
 
+  drawPrinter(time, mode === 'run', 'back');
   // blocks
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   for (const b of S.blocks) drawBlock(b, time);
@@ -2451,6 +2702,7 @@ function draw(time) {
   for (const it of S.items) drawItem(it, time);
   drawTendrils(time);
   drawMoon(time);
+  drawPrinter(time, mode === 'run', 'front');
   for (const bn of beans) drawBeanShape(bn.x, bn.y, 1.4, bn.rot);
   drawGoldEgg();
   drawChain(time);
@@ -2915,7 +3167,7 @@ $('dblBtn').onclick = () => { if (mode === 'aim' && S.barrels > 0) { armed = !ar
 function soundLabel() { $('soundBtn').textContent = Sound.on ? '🔊 Sound: on' : '🔇 Sound: off'; }
 $('soundBtn').onclick = () => { Sound.toggle(); soundLabel(); };
 soundLabel();
-function resetRun() { moonEntry = null; moonBoom = null; beans = []; goldEgg = null; wither = null; folding = []; chainFx = []; floats = []; winks = []; abducted = []; rockets = []; balls = []; queue = 0; steering = false; steerShot = false; beams = []; parts = []; flashes = []; aim = null; banner = null; armed = false; }
+function resetRun() { moonEntry = null; moonBoom = null; printerEntry = null; printerBoom = null; printerLeave = null; beans = []; goldEgg = null; wither = null; folding = []; chainFx = []; floats = []; winks = []; abducted = []; rockets = []; balls = []; queue = 0; steering = false; steerShot = false; beams = []; parts = []; flashes = []; aim = null; banner = null; armed = false; }
 
 document.addEventListener('visibilitychange', () => { if (document.hidden && mode === 'run') { /* simulation simply pauses */ } });
 // iOS reports the new size late after a rotation, so measure again a moment later too
@@ -2933,6 +3185,7 @@ function updateStatus() {
   const n = S.barrels || 0, chips = [];
   if (S.scene && S.scene.kind === 'beanstalk') chips.push(['bean', '🌱', S.scene.phase === 'grown' ? S.scene.turns : '?', S.scene.phase === 'grown' ? (S.scene.turns === 1 ? 'turn' : 'turns') : 'find the bean']);
   if (moon()) chips.push(['moon', '🌑', moonTurnsLeft(), moonTurnsLeft() === 1 ? 'turn left' : 'turns left']);
+  if (printing()) chips.push(['printer', '🖨', Math.floor(Math.min(1, (printer().passes + 1) / (PR_PASSES + 1)) * 100) + '%', 'printed']);
   if (S.fever) chips.push(['fever', '🦩', S.fever.turns, S.fever.turns === 1 ? 'turn' : 'turns']);
   if (S.ufo && !S.ufo.leaving) chips.push(['ufo', '🛸', S.ufo.turns, S.ufo.turns === 1 ? 'turn' : 'turns']);
   if (S.cat && !S.cat.leave) chips.push(['cat', '🐱', S.cat.turns, S.cat.turns === 1 ? 'turn' : 'turns']);
@@ -2981,6 +3234,11 @@ const HELP_ICONS = {
   chain: { view: 1, setup: () => ({ blocks: [{ id: 7, c: 0, r: 0, hp: 20, shape: 'sq', chain: { id: 9, n: 1 } }], chain: { id: 9, next: 1, size: 3 } }) },
   orb: { view: 3.2, setup: () => ({ scene: { kind: 'moon', c0: 0.1, r0: 0.1, side: 1, slot: -Math.PI / 2, seed: 4242 } }) },
   ufo: { view: 1.6, setup: () => ({ ufo: { x: 0.8, y: 0.55, turns: 0, t: 0 } }) },
+  // the printer prints a few passes, then starts again
+  printer: {
+    view: 4.2, origin: [1.4, -0.25], setup: () => ({ scene: { kind: 'printer', passes: 8, hp: 60, dir: 1, passT: 0 } }),
+    tick: (w, t) => { const n = Math.floor(t / (PR_PASS_TIME * 1000)), p = w.scene; p.passT = (t / (PR_PASS_TIME * 1000)) % 1; p.dir = n % 2 ? -1 : 1; p.passes = 6 + n % 14; p.hp = 60 + 4 * (n % 14); },
+  },
   flamingo: {
     view: 1.25, setup: () => ({ fever: { ledges: [{ y: 1.17, c0: 0, c1: 0, grow: 1 }] },
       flamingos: [{ id: 7, li: 0, x: 0.55, dir: 1, hp: 50, maxHp: 50, ate: 0, peck: 0, gulp: 0, hurt: 0 }] }),
@@ -2988,7 +3246,7 @@ const HELP_ICONS = {
   },
 };
 function drawHelpIcons(time) {
-  const keep = { S, ctx, scale, dpr, cellMap, moonEntry, moonBoom, shx, shy };
+  const keep = { S, ctx, scale, dpr, cellMap, moonEntry, moonBoom, printerEntry, printerBoom, printerLeave, shx, shy };
   try {
     for (const c of document.querySelectorAll('#help canvas[data-icon]')) {
       const def = HELP_ICONS[c.dataset.icon]; if (!def) continue;
@@ -2997,22 +3255,24 @@ function drawHelpIcons(time) {
       if (c.width !== Math.round(css * d)) c.width = c.height = Math.round(css * d);
       def.w ||= { level: 20, blocks: [], items: [], robots: [], flamingos: [], eggs: [], stats: {}, power: {}, ...def.setup() };
       if (def.tick) def.tick(def.w, time);
-      S = def.w; ctx = c.getContext('2d'); dpr = d; scale = css / def.view; shx = shy = 0; moonEntry = moonBoom = null;
+      S = def.w; ctx = c.getContext('2d'); dpr = d; scale = css / def.view; moonEntry = moonBoom = printerEntry = printerBoom = printerLeave = null;
+      const [ox, oy] = def.origin || [0, 0]; shx = -ox * scale * dpr; shy = -oy * scale * dpr;
       rebuildMap();
-      ctx.setTransform(dpr * scale, 0, 0, dpr * scale, 0, 0);
-      const g = ctx.createLinearGradient(0, 0, 0, def.view);
+      ctx.setTransform(dpr * scale, 0, 0, dpr * scale, shx, shy);
+      const g = ctx.createLinearGradient(0, oy, 0, oy + def.view);
       g.addColorStop(0, '#2a1052'); g.addColorStop(1, '#1a0d33');
-      ctx.fillStyle = g; ctx.fillRect(0, 0, def.view, def.view);
+      ctx.fillStyle = g; ctx.fillRect(ox, oy, def.view, def.view);
       for (const b of S.blocks) drawBlock(b, time);
       for (const it of S.items) drawItem(it, time);
       drawChain(time);
       drawMoon(time);
+      drawPrinter(time, true);
       if (S.ufo) { drawBeam(S.ufo, time); drawUfo(S.ufo, time); }
       drawLedges(time);
       for (const f of S.flamingos) drawFlamingo(f, time);
     }
   } finally {
-    ({ S, ctx, scale, dpr, cellMap, moonEntry, moonBoom, shx, shy } = keep);
+    ({ S, ctx, scale, dpr, cellMap, moonEntry, moonBoom, printerEntry, printerBoom, printerLeave, shx, shy } = keep);
   }
 }
 
@@ -3064,6 +3324,7 @@ function frame(t) {
     updateCat(dt);
     updateBean(dt);
     updateMoon(dt);
+    updatePrinter(dt);
     for (const it of S.items) if (it.born != null && it.born < 1) it.born = Math.min(1, it.born + dt * 3);
     winks = winks.filter(w => {
       const before = w.t; w.t -= dt;
@@ -3080,10 +3341,11 @@ function frame(t) {
 }
 
 if (!load()) newGame();
-// testing: add ?fever, ?beanstalk or ?moon to the address to start that scene straight away
+// testing: add ?fever, ?beanstalk, ?moon or ?printer to the address to start that scene straight away
 if (/[?&]fever\b/.test(location.search) && !S.fever && mode === 'aim') { rebuildMap(); startScene('fever'); save(); }
 if (/[?&]moon\b/.test(location.search) && !S.scene && mode === 'aim') { rebuildMap(); startScene('moon'); save(); }
 if (/[?&]beanstalk\b/.test(location.search) && !S.scene && mode === 'aim') { rebuildMap(); startScene('beanstalk'); save(); }
+if (/[?&]printer\b/.test(location.search) && !S.scene && mode === 'aim') { rebuildMap(); startScene('printer'); save(); }
 rebuildMap();
 resize();
 updateHud();
