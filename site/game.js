@@ -162,13 +162,11 @@ function spawnRow() {
     else if (L >= 12 && !S.cat && !S.peng && !S.blocks.some(x => x.cat || x.penguin) && chance(0.01)) { b.penguin = true; }
     S.blocks.push(b);
   }
-  // chain set: 3 blocks (4 from level 40) to destroy in a marked order for a chain reaction
+  // spore block: buds into a colony the first time it is hit
   const fresh = S.blocks.filter(b => b.r === 0);
-  const size = L >= 40 ? 4 : 3;
-  if (L >= 12 && !S.chain && fresh.length >= size && chance(0.12)) {
-    const pick = fresh.sort(() => Math.random() - 0.5).slice(0, size), id = S.nextId++;
-    pick.forEach((b, k) => { delete b.bomb; delete b.bv; delete b.robot; delete b.cat; delete b.penguin; delete b.seed; b.shape = 'sq'; delete b.o; b.chain = { id, n: k + 1 }; });
-    S.chain = { id, next: 1, size };
+  if (L >= 12 && !S.chain && !S.blocks.some(b => b.spore) && fresh.length && chance(0.12)) {
+    const b = fresh[rnd(fresh.length)];
+    delete b.bomb; delete b.bv; delete b.robot; delete b.cat; delete b.penguin; delete b.seed; b.shape = 'sq'; delete b.o; delete b.poly; b.spore = true;
   }
   // always one +1 ball
   S.items.push({ id: S.nextId++, c: cols[i++], r: 0, kind: 'plus' });
@@ -323,8 +321,8 @@ const Sound = (() => {
     abduct: () => ready('abduct', 50) && tone(500, 0.2, { f2: 1600, vol: 0.07 }),
     robot: () => ready(null, 0, true) && notes([300, 450, 600, 900], 0.06, { type: 'square', vol: 0.05, dur: 0.05 }),
     hop: () => ready('hop', 60) && tone(320, 0.08, { f2: 640, type: 'square', vol: 0.035 }),
-    chainStep: n => (tone(520 * Math.pow(1.26, (n || 1) - 1), 0.12, { type: 'triangle', vol: 0.2 }), tone(1040 * Math.pow(1.26, (n || 1) - 1), 0.1, { type: 'sine', vol: 0.08, when: 0.04 })),
-    chainBreak: () => (tone(300, 0.25, { f2: 120, type: 'sawtooth', vol: 0.12 }), noise(0.15, { f: 600, type: 'lowpass', vol: 0.12 })),
+    bud: () => (tone(170, 0.3, { f2: 80, vol: 0.25 }), noise(0.25, { f: 500, f2: 200, type: 'lowpass', vol: 0.18 }), tone(300, 0.14, { f2: 900, type: 'triangle', vol: 0.08, when: 0.12 }), tone(260, 0.12, { f2: 700, type: 'triangle', vol: 0.06, when: 0.22 })),
+    gloop: () => ready('gloop', 90) && (tone(140 + Math.random() * 60, 0.12, { f2: 420, vol: 0.14 }), noise(0.08, { f: 400, type: 'lowpass', vol: 0.06 })),
     chain: () => { [523, 659, 784, 1047, 1319].forEach((f, k) => tone(f, 0.18, { type: 'square', vol: 0.09, when: k * 0.06 })); noise(0.5, { f: 3000, type: 'highpass', vol: 0.12 }); },
     fever: () => { notes([523, 659, 784, 659, 880, 1047], 0.09, { type: 'triangle', vol: 0.12, dur: 0.12 }); tone(262, 0.6, { type: 'sine', vol: 0.08 }); },
     squawk: () => ready('squawk', 90) && (tone(820 + Math.random() * 200, 0.13, { f2: 520, type: 'sawtooth', vol: 0.07, vib: 60 }), noise(0.08, { f: 1600, q: 3, vol: 0.05 })),
@@ -410,7 +408,7 @@ function load() {
   try {
     const d = JSON.parse(localStorage.getItem(SAVE_KEY));
     if (d && d.S && Array.isArray(d.S.blocks)) {
-      S = d.S; S.barrels = S.barrels || 0; S.robots = S.robots || []; S.stats = S.stats || {}; S.flamingos = S.flamingos || []; S.eggs = S.eggs || []; S.power = S.power || { rocket: 0, missile: 0 };
+      S = d.S; S.barrels = S.barrels || 0; S.robots = S.robots || []; S.stats = S.stats || {}; S.flamingos = S.flamingos || []; S.eggs = S.eggs || []; S.power = S.power || { rocket: 0, missile: 0 }; oldChain();
       for (const b of S.blocks) if (b.bomb && !b.bv) { b.bomb = Math.max(b.bomb * 2, 2); b.bv = 2; } undoSnap = d.undo || null; mode = d.over ? 'over' : 'aim';
       return true;
     }
@@ -496,8 +494,10 @@ function fixAngle(o) {
 }
 
 // ---------- effects on blocks ----------
-function damage(b, amt) {
+function damage(b, amt, goo) {
   if (!S.blocks.includes(b)) return;
+  if (b.spore === true) sporeBud(b);
+  else if (!goo && b.goo && S.chain && b.goo === S.chain.id) gooPulse(b, amt);
   st('damage', Math.min(amt, Math.max(0, b.hp)));
   b.hp -= amt;
   b.flash = 0.12;
@@ -514,7 +514,7 @@ function destroy(b) {
   if (b.penguin) spawnPenguins(b);
   if (b.seed) dropSeed(b);
   if (b.leaf) { st('leaves'); burst(b.c + 0.5, b.r + 0.5, '#7be05a', 10); checkGoldenEgg(); }
-  if (b.chain && S.chain && b.chain.id === S.chain.id) chainStep(b);
+  if (b.goo && S.chain && b.goo === S.chain.id) colonyLoss(b);
   if (S.blocks.length === 0 && mode === 'run' && !clearedThisTurn) boardCleared();
   burst(b.c + 0.5, b.r + 0.5, b.bomb ? '#ffb347' : colorFor(b), b.bomb ? 26 : 12);
   Sound.play(b.bomb ? 'boom' : 'pop');
@@ -534,29 +534,73 @@ function destroy(b) {
   }
 }
 // ---------- chain sets ----------
-let chainFx = [], floats = [];
+// A spore block buds the first time anything hits it: gloopy strands reach out to four other blocks,
+// taken from as many rows as there are. Hit any block in the colony and a blob of goo runs down the
+// strands and hits every other block in it as hard. Wipe out the whole colony for a chain reaction.
+const COLONY = 4, GOO = '#a6ff3d', GOO_DK = '#2f7a1f';
+let chainFx = [], floats = [], gooPulses = [];
 function floatText(x, y, s, color) { floats.push({ x, y, s, color, t: 0, life: 1.1 }); }
-function chainStep(b) {
-  const ch = S.chain;
-  if (b.chain.n === ch.next) {
-    ch.next++;
-    if (ch.next > ch.size) return chainReaction(b);
-    Sound.play('chainStep', b.chain.n);
-    floatText(b.c + 0.5, b.r + 0.3, '✓ ' + b.chain.n, '#d6a8ff');
-  } else breakChain(b);
+// saves from before colonies had numbered chain sets: drop them
+function oldChain() {
+  if (S.chain && !S.chain.ids) S.chain = null;
+  for (const b of S.blocks) delete b.chain;
 }
-function breakChain(b) {
-  const id = S.chain.id; S.chain = null;
-  for (const x of S.blocks) if (x.chain && x.chain.id === id) { delete x.chain; burst(x.c + 0.5, x.r + 0.5, '#8a7a99', 6); }
-  Sound.play('chainBreak');
-  floatText(b.c + 0.5, b.r + 0.3, 'Chain broken', '#b9a9c9');
+const blockDist = (a, b) => Math.hypot(a.c - b.c, a.r - b.r);
+function colonyMembers() {
+  if (!S.chain) return [];
+  const out = [];
+  for (const id of S.chain.ids) { const b = S.blocks.find(x => x.id === id); if (b) out.push(b); }
+  return out;
+}
+function sporeBud(b) {
+  b.spore = 'budded';
+  const rows = {};
+  for (const o of S.blocks) if (o !== b && !o.goo && !o.spore && !o.leaf) (rows[o.r] ||= []).push(o);
+  const keys = Object.keys(rows).sort(() => Math.random() - 0.5), pick = [];
+  for (const k of keys) rows[k].sort(() => Math.random() - 0.5);
+  // one from each row in turn, so the colony spreads up and down the board
+  while (pick.length < COLONY && keys.some(k => rows[k].length))
+    for (const k of keys) if (rows[k].length && pick.length < COLONY) pick.push(rows[k].pop());
+  // thread them from the spore, always on to the nearest one left
+  const path = [b];
+  while (pick.length) { const at = path[path.length - 1]; pick.sort((x, y) => blockDist(at, x) - blockDist(at, y)); path.push(pick.shift()); }
+  const id = S.nextId++;
+  for (const o of path) o.goo = id;
+  S.chain = { id, ids: path.map(o => o.id), grow: 0 };
+  Sound.play('bud');
+  burst(b.c + 0.5, b.r + 0.5, GOO, 18);
+  floatText(b.c + 0.5, b.r + 0.2, 'It spreads!', '#c4ff8a');
+}
+// a hit on one colony block sends goo down the strands to all the others
+function gooPulse(b, amt) {
+  const ids = S.chain.ids, from = ids.indexOf(b.id);
+  for (const o of colonyMembers()) {
+    if (o === b) continue;
+    const to = ids.indexOf(o.id);
+    gooPulses.push({ id: S.chain.id, from, to, amt, t: 0, dur: Math.min(0.9, 0.18 * Math.abs(to - from) + 0.12) });
+  }
+  Sound.play('gloop');
+}
+function updateGoo(dt) {
+  for (const p of gooPulses) {
+    if ((p.t += dt) < p.dur) continue;
+    p.done = true;
+    if (!S.chain || S.chain.id !== p.id) continue;
+    const o = S.blocks.find(x => x.id === S.chain.ids[p.to]);
+    if (o) { burst(o.c + 0.5, o.r + 0.5, GOO, 6); damage(o, p.amt, true); }
+  }
+  gooPulses = gooPulses.filter(p => !p.done);
+}
+function colonyLoss(b) {
+  burst(b.c + 0.5, b.r + 0.5, GOO, 14);
+  if (!colonyMembers().length) chainReaction(b);
 }
 function chainReaction(b) {
-  S.chain = null; st('chains');
+  S.chain = null; gooPulses = []; st('chains');
   Sound.play('chain');
-  banner = { t: 0, life: 2.4, title: 'CHAIN REACTION!', sub: 'Lightning jumps from block to block', hue: 280 };
+  banner = { t: 0, life: 2.4, title: 'CHAIN REACTION!', sub: 'Goo bursts from block to block', hue: 95 };
   shake = 0.2;
-  burst(b.c + 0.5, b.r + 0.5, '#d29bff', 30);
+  burst(b.c + 0.5, b.r + 0.5, GOO, 30);
   chainFx.push({ x: b.c + 0.5, y: b.r + 0.5, left: 10 + S.level / 10 | 0, dmg: 2 * S.level, t: 0.15, last: null, arcs: [] });
 }
 // one jump: arc to the nearest live block (not the one just hit) and damage it
@@ -572,7 +616,7 @@ function chainJump(fx) {
   const x = best.c + 0.5, y = best.r + 0.5;
   fx.arcs.push({ x0: fx.x, y0: fx.y, x1: x, y1: y, t: 0.35, seed: Math.random() * 1e9 | 0 });
   Sound.play('zap');
-  burst(x, y, '#d29bff', 8);
+  burst(x, y, GOO, 8);
   fx.x = x; fx.y = y; fx.last = best;
   damage(best, fx.dmg);
 }
@@ -585,6 +629,8 @@ function updateChainFx(dt) {
 }
 // finish any reaction still running (turn ended early, or a robot set one off between turns)
 function resolveChainFx() {
+  for (const p of gooPulses) p.t = p.dur;
+  updateGoo(0);
   for (const fx of chainFx) while (fx.left > 0) chainJump(fx);
   chainFx = [];
 }
@@ -1048,8 +1094,8 @@ function startScene(kind) {
 const BEAN_TURNS = 4, LEAF_HP = 20, GROW_TIME = 1.6, MAX_STALKS = 3, POD_R = 0.24;
 let beans = [], wither = null, goldEgg = null;   // falling beans, withering stalks, falling egg: animation only
 function startBeanstalk() {
-  const row = S.blocks.filter(b => b.r === 0 && !b.chain && !b.bomb && !b.robot && !b.cat && !b.penguin);
-  const b = row.length ? row[rnd(row.length)] : S.blocks.filter(x => !x.chain)[0];
+  const row = S.blocks.filter(b => b.r === 0 && !b.goo && !b.spore && !b.bomb && !b.robot && !b.cat && !b.penguin);
+  const b = row.length ? row[rnd(row.length)] : S.blocks.filter(x => !x.goo && !x.spore)[0];
   if (!b) return;
   b.seed = true; delete b.o; b.shape = 'sq';
   S.scene = { kind: 'beanstalk', phase: 'seed', turns: BEAN_TURNS, stalks: [] };
@@ -2771,7 +2817,7 @@ function endTurn() {
   moonTurn();
   feverTurn();
   resolveChainFx();
-  if (S.chain && !S.blocks.some(b => b.chain && b.chain.id === S.chain.id)) S.chain = null;
+  if (S.chain && !colonyMembers().length) S.chain = null;
   S.stats.maxBalls = Math.max(S.stats.maxBalls || 0, S.balls);
   rebuildMap();
   mode = S.blocks.some(b => b.r >= ROWS) || moonOver() ? 'over' : 'aim';
@@ -2785,7 +2831,7 @@ function recall() { if (mode === 'run') { queue = 0; balls = []; endTurn(); } }
 function undo() {
   if (!undoSnap || mode === 'run') return;
   Sound.play('undo');
-  S = JSON.parse(undoSnap); S.barrels = S.barrels || 0; S.stats = S.stats || {}; S.flamingos = S.flamingos || []; S.eggs = S.eggs || []; S.power = S.power || { rocket: 0, missile: 0 }; undoSnap = null; mode = 'aim'; armed = false;
+  S = JSON.parse(undoSnap); S.barrels = S.barrels || 0; S.stats = S.stats || {}; S.flamingos = S.flamingos || []; S.eggs = S.eggs || []; S.power = S.power || { rocket: 0, missile: 0 }; oldChain(); undoSnap = null; mode = 'aim'; armed = false;
   rebuildMap(); save(); hide('over');
 }
 
@@ -2828,10 +2874,11 @@ function tick(dt) {
   balls = balls.filter(o => !o.dead && !o.done);
   idleT = queue === 0 && balls.length === 0 ? idleT + dt : 0;
   updateChainFx(dt);
+  updateGoo(dt);
   // robots get at least 3 hops each turn, even if the balls are already back
   // after a board clear, let the celebration play out (fireworks done, banner fading) before the next row arrives
   const celebrating = rockets.length > 0 || !!moonBoom || (banner && banner.clear && banner.t < banner.life - 0.6);
-  if (queue === 0 && balls.length === 0 && chainFx.length === 0 && !goldEgg && !beans.length && !celebrating && !(pengBusy() && idleT < 1.5) && !(S.robots || []).some(rb => rb.hop || (rb.left > 0 && (rb.hops || 0) < 3))) endTurn();
+  if (queue === 0 && balls.length === 0 && chainFx.length === 0 && !gooPulses.length && !goldEgg && !beans.length && !celebrating && !(pengBusy() && idleT < 1.5) && !(S.robots || []).some(rb => rb.hop || (rb.left > 0 && (rb.hops || 0) < 3))) endTurn();
 }
 
 function stepBall(o, h) {
@@ -2929,7 +2976,7 @@ function burst(x, y, color, n) {
   if (document.getElementById('status')) return;
   const old = document.getElementById('dblBtn'); if (old) old.remove();   // button from older pages
   const st = document.createElement('style');
-  st.textContent = "  #status { width:100%; max-width:var(--w,480px); display:flex; align-items:center; gap:6px; padding:0 12px 6px; min-height:34px; overflow:hidden; }\n  #chips { display:flex; gap:6px; overflow:hidden; }\n  .chip { display:flex; align-items:center; gap:5px; padding:3px 9px 3px 6px; border-radius:10px; font-size:12px; line-height:1;\n    background:#1d1636; border:1px solid #3a2f5c; color:var(--muted); white-space:nowrap; flex:0 0 auto; }\n  .chip b { font-family:'Russo One', sans-serif; font-weight:400; font-size:14px; color:var(--text); }\n  .chip small { font-size:10px; text-transform:uppercase; letter-spacing:.04em; }\n  .chip .ci { font-size:15px; }\n  #dblBtn { font-weight:400; }\n  #dblBtn.empty { opacity:.4; }\n  #dblBtn.ready { border-color:#ffd54a; color:#ffd54a; box-shadow:0 0 0 1px rgba(255,213,74,.25); }\n  #dblBtn.armed { background:#ffd54a; border-color:#ffd54a; color:#1a1300; }\n  #dblBtn.armed b { color:#1a1300; }\n  .chip.ufo { border-color:#7fdc5c; color:#9dff7a; }\n  .chip.fever { border-color:#ff7eb6; color:#ff9fc9; }\n  .chip.chain { border-color:#b47cff; color:#d6a8ff; }\n  .chip.cat { border-color:#ffc078; color:#ffd3a3; }\n  .chip.peng { border-color:#8fd3ff; color:#bfe6ff; }\n  .chip.bean { border-color:#5fcf4f; color:#9cf07a; }\n  .chip.moon { border-color:#ff5a4a; color:#ff9a8a; }\n  .chip.rocket { border-color:#ff7a3d; color:#ffab7a; }\n  .chip.missile { border-color:#ff5a6e; color:#ff9aa6; }\n  .chip.steer { border-color:#5ff0e0; color:#9ff7ee; }\n";
+  st.textContent = "  #status { width:100%; max-width:var(--w,480px); display:flex; align-items:center; gap:6px; padding:0 12px 6px; min-height:34px; overflow:hidden; }\n  #chips { display:flex; gap:6px; overflow:hidden; }\n  .chip { display:flex; align-items:center; gap:5px; padding:3px 9px 3px 6px; border-radius:10px; font-size:12px; line-height:1;\n    background:#1d1636; border:1px solid #3a2f5c; color:var(--muted); white-space:nowrap; flex:0 0 auto; }\n  .chip b { font-family:'Russo One', sans-serif; font-weight:400; font-size:14px; color:var(--text); }\n  .chip small { font-size:10px; text-transform:uppercase; letter-spacing:.04em; }\n  .chip .ci { font-size:15px; }\n  #dblBtn { font-weight:400; }\n  #dblBtn.empty { opacity:.4; }\n  #dblBtn.ready { border-color:#ffd54a; color:#ffd54a; box-shadow:0 0 0 1px rgba(255,213,74,.25); }\n  #dblBtn.armed { background:#ffd54a; border-color:#ffd54a; color:#1a1300; }\n  #dblBtn.armed b { color:#1a1300; }\n  .chip.ufo { border-color:#7fdc5c; color:#9dff7a; }\n  .chip.fever { border-color:#ff7eb6; color:#ff9fc9; }\n  .chip.chain { border-color:#8fe03a; color:#c4ff8a; }\n  .chip.cat { border-color:#ffc078; color:#ffd3a3; }\n  .chip.peng { border-color:#8fd3ff; color:#bfe6ff; }\n  .chip.bean { border-color:#5fcf4f; color:#9cf07a; }\n  .chip.moon { border-color:#ff5a4a; color:#ff9a8a; }\n  .chip.rocket { border-color:#ff7a3d; color:#ffab7a; }\n  .chip.missile { border-color:#ff5a6e; color:#ff9aa6; }\n  .chip.steer { border-color:#5ff0e0; color:#9ff7ee; }\n";
   document.head.appendChild(st);
   document.getElementById('hud').insertAdjacentHTML('afterend', '<div id="status">\n    <button id="dblBtn" class="chip" aria-label="Double barrel: tap to arm"><span class="ci">⇈</span><span><b id="dblN">0</b> <small>Double barrel</small></span></button>\n    <span id="chips"></span>\n  </div>');
 })();
@@ -2989,9 +3036,9 @@ function drawBlock(b, time) {
   ctx.beginPath(); ctx.moveTo(p[0][0], p[0][1]); for (let i = 1; i < p.length; i++) ctx.lineTo(p[i][0], p[i][1]); ctx.closePath();
   const sq = b.squash > 0 ? Math.sin(b.squash / 0.25 * Math.PI) * 0.12 : 0;
   if (sq) { ctx.save(); ctx.translate(0, (b.r + 1) * sq); ctx.scale(1, 1 - sq); }
-  if (b.bomb || b.robot || b.cat || b.penguin) {
-    ctx.fillStyle = b.bomb ? '#3a2410' : b.cat ? '#3a2a1c' : b.penguin ? '#16324a' : '#26344a'; ctx.fill();
-    ctx.lineWidth = 0.05; ctx.strokeStyle = b.bomb ? '#ffb347' : b.cat ? '#ffc078' : b.penguin ? '#cfeeff' : '#8fd3ff'; ctx.stroke();
+  if (b.bomb || b.robot || b.cat || b.penguin || b.spore) {
+    ctx.fillStyle = b.bomb ? '#3a2410' : b.cat ? '#3a2a1c' : b.penguin ? '#16324a' : b.spore ? '#15301a' : '#26344a'; ctx.fill();
+    ctx.lineWidth = 0.05; ctx.strokeStyle = b.bomb ? '#ffb347' : b.cat ? '#ffc078' : b.penguin ? '#cfeeff' : b.spore ? GOO : '#8fd3ff'; ctx.stroke();
   } else if (b.leaf) drawLeafBlock(b);
   else drawBlockBody(b, p);
   if (sq) ctx.restore();
@@ -3008,6 +3055,9 @@ function drawBlock(b, time) {
   } else if (b.penguin) {
     text('🐧', b.c + 0.5, b.r + 0.3, 0.26, 'SIZE ' + EMOJI);
     ty = b.r + 0.68;
+  } else if (b.spore) {
+    drawSporeCell(b.c + 0.5, b.r + 0.33, 0.19, time, b.id);
+    ty = b.r + 0.7;
   } else if (b.seed) {
     const glow = 0.5 + 0.5 * Math.sin(time / 250);
     ctx.fillStyle = `rgba(160,255,120,${0.15 + 0.2 * glow})`; ctx.beginPath(); ctx.arc(b.c + 0.5, b.r + 0.3, 0.2, 0, Math.PI * 2); ctx.fill();
@@ -3222,42 +3272,118 @@ function drawLives(o) {
   ctx.lineCap = 'butt';
 }
 
-// chain set: a dashed violet thread through the blocks in order, and numbered badges; the next one pulses
-function drawChain(time) {
-  if (!S.chain) return;
-  const set = S.blocks.filter(b => b.chain && b.chain.id === S.chain.id).sort((a, b) => a.chain.n - b.chain.n);
-  if (!set.length) return;
+// a wobbly cell: a lumpy see-through membrane, a dark nucleus and a few specks drifting inside
+function drawSporeCell(x, y, r, time, seed) {
+  const t = time / 1000, n = 28;
   ctx.save();
-  ctx.lineCap = 'round';
-  ctx.shadowColor = '#c27bff'; ctx.shadowBlur = 8 * scale * dpr / 40;
-  ctx.strokeStyle = 'rgba(214,168,255,0.75)'; ctx.lineWidth = 0.05;
-  ctx.setLineDash([0.12, 0.1]); ctx.lineDashOffset = -time * 0.6;
   ctx.beginPath();
-  set.forEach((b, k) => { const x = b.c + 0.5, y = b.r + 0.5; k ? ctx.lineTo(x, y) : ctx.moveTo(x, y); });
-  ctx.stroke();
-  ctx.setLineDash([]);
-  for (const b of set) {
-    const next = b.chain.n === S.chain.next;
-    ctx.shadowBlur = next ? 12 * scale * dpr / 40 : 4 * scale * dpr / 40;
-    ctx.strokeStyle = next ? `rgba(214,150,255,${0.7 + 0.3 * Math.sin(time * 8)})` : 'rgba(180,120,240,0.7)';
-    ctx.lineWidth = 0.05; roundRect(b.c + 0.07, b.r + 0.07, 0.86, 0.86, 0.1); ctx.stroke();
+  for (let i = 0; i <= n; i++) {
+    const a = i / n * Math.PI * 2, rr = r * (1 + 0.09 * Math.sin(a * 3 + t * 2.3 + seed) + 0.06 * Math.sin(a * 5 - t * 3.1));
+    i ? ctx.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr) : ctx.moveTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr);
   }
-  for (const b of set) {
-    const x = b.c + 0.2, y = b.r + 0.2, next = b.chain.n === S.chain.next;
-    const rr = next ? 0.17 + 0.025 * Math.sin(time * 8) : 0.15;
-    ctx.shadowBlur = next ? 14 * scale * dpr / 40 : 0;
-    ctx.fillStyle = next ? '#b45cff' : '#5b3a85';
-    ctx.beginPath(); ctx.arc(x, y, rr, 0, Math.PI * 2); ctx.fill();
-    ctx.shadowBlur = 0;
-    ctx.strokeStyle = next ? '#fff' : 'rgba(255,255,255,0.6)'; ctx.lineWidth = 0.03; ctx.stroke();
-    text(String(b.chain.n), x, y, 0.2, NUM, '#fff');
+  const g = ctx.createRadialGradient(x - r * 0.3, y - r * 0.3, r * 0.1, x, y, r * 1.1);
+  g.addColorStop(0, 'rgba(220,255,170,0.85)'); g.addColorStop(0.6, 'rgba(140,230,60,0.6)'); g.addColorStop(1, 'rgba(60,150,30,0.5)');
+  ctx.shadowColor = GOO; ctx.shadowBlur = 0.12 * scale * dpr;
+  ctx.fillStyle = g; ctx.fill();
+  ctx.shadowBlur = 0; ctx.lineWidth = 0.025; ctx.strokeStyle = '#dcffb0'; ctx.stroke();
+  const nx = x + Math.cos(t * 0.9 + seed) * r * 0.18, ny = y + Math.sin(t * 1.1 + seed) * r * 0.18;
+  ctx.fillStyle = 'rgba(40,90,20,0.85)'; ctx.beginPath(); ctx.arc(nx, ny, r * 0.36, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = 'rgba(200,255,150,0.7)'; ctx.beginPath(); ctx.arc(nx - r * 0.1, ny - r * 0.1, r * 0.1, 0, Math.PI * 2); ctx.fill();
+  for (let k = 0; k < 4; k++) {
+    const a = t * (0.7 + k * 0.2) + k * 1.7 + seed, d = r * (0.55 + 0.15 * Math.sin(t * 1.7 + k));
+    ctx.fillStyle = 'rgba(240,255,210,0.8)'; ctx.beginPath(); ctx.arc(x + Math.cos(a) * d, y + Math.sin(a) * d, r * 0.07, 0, Math.PI * 2); ctx.fill();
   }
   ctx.restore();
 }
+// a point on the strand from block a to block b, f from 0 to 1; it sags and sways
+function strandPt(a, b, f, t) {
+  const x0 = a.c + 0.5, y0 = a.r + 0.5, x1 = b.c + 0.5, y1 = b.r + 0.5;
+  const dx = x1 - x0, dy = y1 - y0, len = Math.hypot(dx, dy) || 1, nx = -dy / len, ny = dx / len, sd = (a.id * 7 + b.id * 3) % 10;
+  const off = Math.sin(f * Math.PI) * (0.12 * Math.sin(t * 1.3 + sd) + 0.05 * len * 0.1) + Math.sin(f * 9 + t * 2.5 + sd) * 0.025 * Math.sin(f * Math.PI);
+  return [x0 + dx * f + nx * off, y0 + dy * f + ny * off + Math.sin(f * Math.PI) * 0.12];
+}
+// how far along the strand it leaves block a's square and enters block b's
+function strandEnds(a, b) {
+  const dx = b.c - a.c, dy = b.r - a.r, len = Math.hypot(dx, dy) || 1, e = 0.44 / Math.max(Math.abs(dx), Math.abs(dy)) * 1;
+  return [Math.min(0.45, e), Math.max(0.55, 1 - e)];
+}
+// thick goo with bulges that run along it, a dark skin and a wet highlight
+function drawStrand(a, b, t, grow, alpha) {
+  const [f0, f1] = strandEnds(a, b), fe = f0 + (f1 - f0) * grow, N = 18, pts = [];
+  for (let i = 0; i <= N; i++) { const f = f0 + (fe - f0) * i / N; pts.push([...strandPt(a, b, f, t), f]); }
+  const w = f => 0.14 + 0.06 * Math.sin(f * 13 - t * 4.5) - 0.04 * Math.sin(f * Math.PI);
+  ctx.save(); ctx.globalAlpha = alpha; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  for (const [col, add, k] of [[GOO_DK, 0.05, 1], [GOO, 0, 1], ['rgba(240,255,210,0.55)', 0, 0.3]]) {
+    ctx.strokeStyle = col;
+    for (let i = 0; i < N; i++) {
+      const p = pts[i], q = pts[i + 1], dy = k < 1 ? -0.03 : 0;
+      ctx.lineWidth = (w(p[2]) + add) * k;
+      ctx.beginPath(); ctx.moveTo(p[0], p[1] + dy); ctx.lineTo(q[0], q[1] + dy); ctx.stroke();
+    }
+  }
+  // drops that hang from the strand, stretch, and snap back
+  if (grow >= 1) for (let d = 0; d < 2; d++) {
+    const f = 0.3 + d * 0.4, [x, y] = strandPt(a, b, f0 + (f1 - f0) * f, t), sd = (a.id + b.id * 5 + d * 3) % 7;
+    const ph = (t * 0.45 + sd / 7) % 1, len = 0.05 + ph * ph * 0.28, rr = 0.045 + ph * 0.03;
+    ctx.fillStyle = GOO; ctx.strokeStyle = GOO; ctx.lineWidth = 0.05 * (1 - ph * 0.6);
+    ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x, y + len); ctx.stroke();
+    ctx.beginPath(); ctx.arc(x, y + len, rr, 0, Math.PI * 2); ctx.fill();
+  }
+  // blobs where it sticks to each block
+  ctx.fillStyle = GOO;
+  const s0 = pts[0]; ctx.beginPath(); ctx.arc(s0[0], s0[1], 0.12, 0, Math.PI * 2); ctx.fill();
+  if (grow >= 1) { const s1 = pts[N]; ctx.beginPath(); ctx.arc(s1[0], s1[1], 0.12, 0, Math.PI * 2); ctx.fill(); }
+  ctx.restore();
+}
+// goo dripping over the top edge of a colony block
+function drawGooCoat(b, t) {
+  ctx.save(); ctx.fillStyle = 'rgba(166,255,61,0.85)'; ctx.strokeStyle = GOO_DK; ctx.lineWidth = 0.02;
+  ctx.beginPath(); ctx.moveTo(b.c + 0.06, b.r + 0.04);
+  for (let k = 0; k <= 4; k++) {
+    const x = b.c + 0.1 + k * 0.2, d = 0.08 + 0.1 * (0.5 + 0.5 * Math.sin(t * 1.6 + k * 2.1 + b.id));
+    ctx.quadraticCurveTo(x - 0.06, b.r + 0.08, x, b.r + 0.06 + d);
+    ctx.quadraticCurveTo(x + 0.06, b.r + 0.08, x + 0.1, b.r + 0.07);
+  }
+  ctx.lineTo(b.c + 0.94, b.r + 0.04); ctx.quadraticCurveTo(b.c + 0.5, b.r - 0.03, b.c + 0.06, b.r + 0.04);
+  ctx.fill(); ctx.restore();
+}
+function drawChain(time) {
+  if (!S.chain) return;
+  const t = time / 1000, ids = S.chain.ids, grow = S.chain.grow ?? 9;
+  const all = ids.map(id => S.blocks.find(b => b.id === id) || null);
+  const live = all.filter(Boolean);
+  for (const b of live) if (!b.spore) drawGooCoat(b, t);
+  // strands between living neighbours along the thread; a block that dies lets the strand rejoin
+  for (let i = 0; i < live.length - 1; i++) {
+    const k = ids.indexOf(live[i].id), g = Math.max(0, Math.min(1, grow - k));
+    if (g > 0) drawStrand(live[i], live[i + 1], t, g, 0.92);
+  }
+  // pulses: a bright blob running along the strands
+  for (const p of gooPulses) {
+    if (p.id !== S.chain.id) continue;
+    const span = all.slice(Math.min(p.from, p.to), Math.max(p.from, p.to) + 1).filter(Boolean);
+    if (p.from > p.to) span.reverse();
+    if (span.length < 2) continue;
+    const s = Math.min(0.999, p.t / p.dur) * (span.length - 1), k = Math.floor(s);
+    const [x, y] = strandPt(span[k], span[k + 1], s - k, t);
+    ctx.save(); ctx.shadowColor = GOO; ctx.shadowBlur = 0.2 * scale * dpr;
+    ctx.fillStyle = '#eaffc8'; ctx.beginPath(); ctx.arc(x, y, 0.15, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+  }
+}
 function drawChainFx() {
   for (const fx of chainFx) for (const a of fx.arcs) {
-    const f = a.t / 0.35, rand = seeded(a.seed + Math.floor(a.t * 30));
-    bolt(a.x0, a.y0, a.x1, a.y1, 8, 0.18, Math.min(1, f * 1.6), 0.06, rand, true, '#c27bff', '#e3c4ff');
+    // a glob of goo flung from block to block, with a trail that thins as it fades
+    const f = a.t / 0.35, k = Math.min(1, (1 - f) * 3), n = 12;
+    const mx = (a.x0 + a.x1) / 2, my = Math.min(a.y0, a.y1) - 0.35 - Math.hypot(a.x1 - a.x0, a.y1 - a.y0) * 0.15;
+    const at = u => [(1 - u) * (1 - u) * a.x0 + 2 * (1 - u) * u * mx + u * u * a.x1, (1 - u) * (1 - u) * a.y0 + 2 * (1 - u) * u * my + u * u * a.y1];
+    ctx.save(); ctx.globalAlpha = Math.min(1, f * 1.6); ctx.lineCap = 'round';
+    for (let i = 0; i < n; i++) {
+      const u0 = i / n * k, u1 = (i + 1) / n * k, [x0, y0] = at(u0), [x1, y1] = at(u1);
+      ctx.strokeStyle = GOO; ctx.lineWidth = 0.04 + 0.08 * (u1 / Math.max(k, 0.01));
+      ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+    }
+    const [hx, hy] = at(k); ctx.fillStyle = '#eaffc8'; ctx.beginPath(); ctx.arc(hx, hy, 0.1, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
   }
   for (const f of floats) {
     const k = f.t / f.life;
@@ -3552,7 +3678,7 @@ $('dblBtn').onclick = toggleDouble;
 function soundLabel() { $('soundBtn').textContent = Sound.on ? '🔊 Sound: on' : '🔇 Sound: off'; }
 $('soundBtn').onclick = () => { Sound.toggle(); soundLabel(); };
 soundLabel();
-function resetRun() { moonEntry = null; moonBoom = null; beans = []; goldEgg = null; wither = null; folding = []; chainFx = []; floats = []; winks = []; abducted = []; rockets = []; balls = []; queue = 0; steering = false; steerShot = false; beams = []; parts = []; flashes = []; aim = null; banner = null; armed = false; }
+function resetRun() { gooPulses = []; moonEntry = null; moonBoom = null; beans = []; goldEgg = null; wither = null; folding = []; chainFx = []; floats = []; winks = []; abducted = []; rockets = []; balls = []; queue = 0; steering = false; steerShot = false; beams = []; parts = []; flashes = []; aim = null; banner = null; armed = false; }
 
 document.addEventListener('visibilitychange', () => { if (document.hidden && mode === 'run') { /* simulation simply pauses */ } });
 // iOS reports the new size late after a rotation, so measure again a moment later too
@@ -3574,7 +3700,7 @@ function updateStatus() {
   if (S.ufo && !S.ufo.leaving) chips.push(['ufo', '🛸', S.ufo.turns, S.ufo.turns === 1 ? 'turn' : 'turns']);
   if (S.cat && !S.cat.leave) chips.push(['cat', '🐱', S.cat.turns, S.cat.turns === 1 ? 'turn' : 'turns']);
   if (S.peng && !S.peng.leave) chips.push(['peng', '🐧', S.peng.turns, S.peng.turns === 1 ? 'turn' : 'turns']);
-  if (S.chain) chips.push(['chain', '⛓', `${S.chain.next - 1}/${S.chain.size}`, 'chain']);
+  if (S.chain) { const n = colonyMembers().length; chips.push(['chain', '🦠', n, n === 1 ? 'block left' : 'blocks left']); }
   const pw = S.power || {}, live = mode === 'run';
   if (pw.rocket || (live && rocketShot)) chips.push(['rocket', '🚀', pw.rocket, (pw.rocket === 1 ? 'shot' : 'shots') + ' left']);
   if (pw.missile || (live && missileShot)) chips.push(['missile', '🎯', pw.missile, (pw.missile === 1 ? 'shot' : 'shots') + ' left']);
@@ -3616,7 +3742,7 @@ const HELP_ICONS = {
   // lightning takes turns showing a row, a column and both
   zap: { ...helpItem('zapH'), tick: (w, t) => { w.items[0].kind = ['zapH', 'zapV', 'zapX'][Math.floor(t / 1500) % 3]; } },
   robot: helpBlock({ robot: 20 }), cat: helpBlock({ cat: true }), penguin: helpBlock({ penguin: true }), bomb: helpBlock({ bomb: 20, bv: 2 }), bean: helpBlock({ seed: true }),
-  chain: { view: 1, setup: () => ({ blocks: [{ id: 7, c: 0, r: 0, hp: 20, shape: 'sq', chain: { id: 9, n: 1 } }], chain: { id: 9, next: 1, size: 3 } }) },
+  chain: helpBlock({ spore: true }),
   orb: { view: 3.2, setup: () => ({ scene: { kind: 'moon', c0: 0.1, r0: 0.1, side: 1, slot: -Math.PI / 2, seed: 4242 } }) },
   ufo: { view: 1.6, setup: () => ({ ufo: { x: 0.8, y: 0.55, turns: 0, t: 0 } }) },
   flamingo: {
@@ -3670,6 +3796,7 @@ function frame(t) {
     while (acc >= TICK && n < 120 && mode === 'run') { tick(TICK); acc -= TICK; n++; }
     if (n >= 120) acc = 0;
   }
+  if (!paused && S.chain && S.chain.grow < 9) S.chain.grow += dt * 3.5;   // strands reach out
   if (!paused && mode !== 'over' && S.stats) S.stats.time = (S.stats.time || 0) + dt;
   if (!paused) {
     for (const b of S.blocks) { if (b.flash > 0) b.flash -= dt; if (b.squash > 0) b.squash -= dt; }
@@ -3721,6 +3848,7 @@ function frame(t) {
 if (!load()) newGame();
 // testing: add ?fever, ?beanstalk or ?moon to the address to start that scene straight away
 if (/[?&]fever\b/.test(location.search) && !S.fever && mode === 'aim') { rebuildMap(); startScene('fever'); save(); }
+if (/[?&]spore\b/.test(location.search) && mode === 'aim' && S.blocks.length && !S.blocks.some(b => b.spore)) { const b = S.blocks[0]; delete b.bomb; delete b.robot; delete b.cat; delete b.penguin; delete b.seed; b.spore = true; save(); }
 if (/[?&]penguins\b/.test(location.search) && !S.peng && mode === 'aim') { spawnPenguins({ c: 3, r: 2 }); save(); }
 if (/[?&]moon\b/.test(location.search) && !S.scene && mode === 'aim') { rebuildMap(); startScene('moon'); save(); }
 if (/[?&]beanstalk\b/.test(location.search) && !S.scene && mode === 'aim') { rebuildMap(); startScene('beanstalk'); save(); }
