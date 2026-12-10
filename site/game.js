@@ -1911,6 +1911,98 @@ function drawPenguins(time) {
   for (const k of p.birds) drawPenguin(k, time);
 }
 
+// ---------- the launcher: a steampunk cannon ----------
+// The cannon rolls to where the balls will be fired from and swings its barrel to follow your aim.
+// Each shot kicks it back and puffs steam. A sign on a stake beside it shows how many balls you have
+// (counting down as the stream goes out).
+let cannon = { x: null, ang: -Math.PI / 2, kick: 0, last: 0, puffs: [], roll: 0 };
+const CAN_PIV = 0.27, CAN_LEN = 0.5;
+function cannonShot() {
+  cannon.kick = 1;
+  if (Math.random() < 0.35) cannon.puffs.push({ x: (cannon.x ?? S.launchX) + 0.1, y: FLOOR - 0.42, t: 0 });
+}
+function drawCannon(time) {
+  const c = cannon, dt = Math.min(0.05, Math.max(0, (time - (c.last || time)) / 1000)); c.last = time;
+  if (c.x == null) c.x = S.launchX;
+  const px = c.x; c.x += (S.launchX - c.x) * Math.min(1, dt * 7); c.roll += (c.x - px) / 0.1;
+  // barrel angle: your aim, the stream's direction, or where it last pointed
+  let want = c.ang;
+  if (mode === 'aim' && aim && aim.valid) want = Math.atan2(aim.dy, aim.dx);
+  else if (mode === 'run' && aimDir && (queue > 0 || steering)) want = Math.atan2(aimDir[1], aimDir[0]);
+  c.ang += (want - c.ang) * Math.min(1, dt * 18);
+  c.kick = Math.max(0, c.kick - dt * 8);
+  const x = c.x, py = FLOOR - CAN_PIV, a = c.ang, ca = Math.cos(a), sa = Math.sin(a);
+  // steam puffs drift up and fade
+  c.puffs = c.puffs.filter(pf => (pf.t += dt) < 0.9);
+  for (const pf of c.puffs) {
+    const f = pf.t / 0.9, r = 0.05 + f * 0.12, sx = pf.x + f * 0.08, sy = pf.y - f * 0.45;
+    const g = ctx.createRadialGradient(sx, sy, 0, sx, sy, r);
+    g.addColorStop(0, `rgba(235,232,245,${0.6 * (1 - f)})`); g.addColorStop(1, 'rgba(235,232,245,0)');
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(sx, sy, r, 0, Math.PI * 2); ctx.fill();
+  }
+  // barrel, kicked back along its length on each shot
+  ctx.save(); ctx.translate(x - ca * c.kick * 0.07, py - sa * c.kick * 0.07); ctx.rotate(a);
+  const bg = ctx.createLinearGradient(0, -0.1, 0, 0.1);
+  bg.addColorStop(0, '#f6d48a'); bg.addColorStop(0.45, '#c8963e'); bg.addColorStop(1, '#6a4818');
+  ctx.fillStyle = bg;
+  ctx.beginPath(); ctx.moveTo(0, -0.11); ctx.lineTo(CAN_LEN, -0.085); ctx.lineTo(CAN_LEN, 0.085); ctx.lineTo(0, 0.11); ctx.closePath(); ctx.fill();
+  const ig = ctx.createLinearGradient(0, -0.12, 0, 0.12);
+  ig.addColorStop(0, '#8d8898'); ig.addColorStop(0.5, '#4a4655'); ig.addColorStop(1, '#25222e');
+  ctx.fillStyle = ig;
+  for (const bx of [0.2, 0.34]) ctx.fillRect(bx, -0.105, 0.035, 0.21);
+  roundRect(CAN_LEN - 0.05, -0.115, 0.09, 0.23, 0.03); ctx.fill();   // muzzle ring
+  ctx.fillStyle = '#1a1620'; ctx.beginPath(); ctx.ellipse(CAN_LEN + 0.04, 0, 0.02, 0.07, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+  // a ball loaded in the muzzle, ready to go
+  if (mode !== 'run' || queue > 0) {
+    const mx = x + ca * (CAN_LEN + 0.02 - c.kick * 0.07), my = py + sa * (CAN_LEN + 0.02 - c.kick * 0.07);
+    ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(mx, my, R * 0.85, 0, Math.PI * 2); ctx.fill();
+  }
+  // carriage: iron base with two cog wheels
+  const base = ctx.createLinearGradient(0, FLOOR - 0.2, 0, FLOOR);
+  base.addColorStop(0, '#6e6a78'); base.addColorStop(1, '#2e2a36');
+  ctx.fillStyle = base; ctx.beginPath();
+  ctx.moveTo(x - 0.34, FLOOR); ctx.lineTo(x - 0.24, FLOOR - 0.16); ctx.lineTo(x + 0.24, FLOOR - 0.16); ctx.lineTo(x + 0.34, FLOOR); ctx.closePath(); ctx.fill();
+  for (const wx of [-0.24, 0.24]) {
+    ctx.save(); ctx.translate(x + wx, FLOOR - 0.1); ctx.rotate(c.roll);
+    ctx.fillStyle = '#3e3a46'; ctx.beginPath();
+    for (let k = 0; k < 16; k++) { const t = k * Math.PI / 8, r = k % 2 ? 0.1 : 0.08; ctx.lineTo(Math.cos(t - 0.15) * r, Math.sin(t - 0.15) * r); ctx.lineTo(Math.cos(t + 0.15) * r, Math.sin(t + 0.15) * r); }
+    ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#c8963e'; ctx.beginPath(); ctx.arc(0, 0, 0.035, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+  }
+  // brass dome over the pivot, with rivets and a pressure gauge
+  const dg = ctx.createRadialGradient(x - 0.08, py - 0.1, 0.02, x, py, 0.22);
+  dg.addColorStop(0, '#f6d48a'); dg.addColorStop(0.6, '#b07e34'); dg.addColorStop(1, '#5e3f18');
+  ctx.fillStyle = dg; ctx.beginPath(); ctx.arc(x, py + 0.06, 0.2, Math.PI, 0); ctx.lineTo(x + 0.2, FLOOR - 0.12); ctx.lineTo(x - 0.2, FLOOR - 0.12); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#5e3f18';
+  for (let k = 0; k < 5; k++) { const t = Math.PI + (k + 0.5) * Math.PI / 5; ctx.beginPath(); ctx.arc(x + Math.cos(t) * 0.17, py + 0.06 + Math.sin(t) * 0.17, 0.012, 0, Math.PI * 2); ctx.fill(); }
+  const gx = x, gy = py + 0.04, full = mode === 'run' ? queue / Math.max(1, S.balls) : 1;
+  ctx.fillStyle = '#f2ead8'; ctx.beginPath(); ctx.arc(gx, gy, 0.065, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = '#3a2a14'; ctx.lineWidth = 0.015; ctx.stroke();
+  const na = Math.PI * (0.8 + 1.4 * full) + (c.kick > 0 ? Math.sin(time / 30) * 0.08 : 0);
+  ctx.strokeStyle = '#c0392b'; ctx.lineWidth = 0.014; ctx.beginPath(); ctx.moveTo(gx, gy); ctx.lineTo(gx + Math.cos(na) * 0.05, gy + Math.sin(na) * 0.05); ctx.stroke();
+  // steam valve pipe
+  ctx.fillStyle = '#6e6a78'; ctx.fillRect(x + 0.09, py - 0.17, 0.035, 0.1);
+  ctx.fillStyle = '#c8963e'; ctx.fillRect(x + 0.075, py - 0.19, 0.065, 0.03);
+  // the sign on a stake: how many balls
+  const n = mode === 'run' && queue > 0 ? queue : S.balls, dim = mode === 'run' && queue === 0;
+  const side = x > W - 1.2 ? -1 : 1, sx = x + side * 0.66, label = '×' + n;
+  const bw = 0.24 + label.length * 0.12, bh = 0.3, by = FLOOR - 0.78;
+  ctx.fillStyle = '#6a4423'; ctx.fillRect(sx - 0.03, by + bh - 0.02, 0.06, FLOOR - by - bh + 0.02);
+  ctx.fillStyle = '#4a2e16'; ctx.beginPath(); ctx.moveTo(sx - 0.03, FLOOR); ctx.lineTo(sx, FLOOR + 0.04); ctx.lineTo(sx + 0.03, FLOOR); ctx.fill();
+  const wg = ctx.createLinearGradient(0, by, 0, by + bh);
+  wg.addColorStop(0, '#d9a066'); wg.addColorStop(1, '#9a6334');
+  ctx.fillStyle = wg; roundRect(sx - bw / 2, by, bw, bh, 0.04); ctx.fill();
+  ctx.strokeStyle = 'rgba(80,45,15,0.6)'; ctx.lineWidth = 0.015;
+  ctx.beginPath(); ctx.moveTo(sx - bw / 2 + 0.03, by + bh / 2); ctx.lineTo(sx + bw / 2 - 0.03, by + bh / 2); ctx.stroke();
+  ctx.strokeStyle = '#5e3a18'; ctx.lineWidth = 0.025; roundRect(sx - bw / 2, by, bw, bh, 0.04); ctx.stroke();
+  ctx.fillStyle = '#3a3640';
+  for (const nx of [-1, 1]) { ctx.beginPath(); ctx.arc(sx + nx * (bw / 2 - 0.05), by + 0.05, 0.015, 0, Math.PI * 2); ctx.fill(); }
+  text(label, sx + 0.01, by + bh / 2 + 0.015, 0.22, NUM, 'rgba(60,30,8,0.5)');
+  text(label, sx, by + bh / 2, 0.22, NUM, dim ? '#e8d3b8' : '#fff8ec');
+}
+
 // ---------- the cat ----------
 // A rare cat block. Break it and a cat drops out, twists upright in mid-air and lands on its feet.
 // For a few turns it prowls the floor and plays with the balls coming back down: some it pats back
@@ -2517,7 +2609,7 @@ function tick(dt) {
       for (const side of doubleShot ? [-1, 1] : [0]) {
         const x = Math.max(R, Math.min(W - R, S.launchX - aimDir[1] * off * side));
         const y = FLOOR - R + aimDir[0] * off * side * 0.3;
-        Sound.play('shoot');
+        Sound.play('shoot'); cannonShot();
         balls.push({ x, y: Math.min(FLOOR - R, y), vx: aimDir[0] * SPEED, vy: aimDir[1] * SPEED,
           power: 1, lives: 0, clone: false, extra: side === 1, inside: new Set(),
           color: doubleShot ? '#ffd54a' : undefined });
@@ -2828,22 +2920,15 @@ function draw(time) {
   }
 
   // launcher, aim
-  if (mode !== 'run' || queue > 0) {
-    ctx.beginPath(); ctx.arc(S.launchX, FLOOR - R, R, 0, Math.PI * 2); ctx.fillStyle = '#fff'; ctx.fill();
-  }
+  drawCannon(time);
   if (mode === 'run' && firstLand != null) {
     ctx.beginPath(); ctx.arc(firstLand, FLOOR - R, R, 0, Math.PI * 2); ctx.fillStyle = 'rgba(255,255,255,0.6)'; ctx.fill();
   }
-  const n = mode === 'run' ? queue : S.balls;
-  if (n > 0) {
-    const lx = Math.max(0.35, Math.min(W - 0.35, S.launchX));
-    text('×' + n, lx, FLOOR - R - 0.34, 0.26, NUM, '#e9e4f5');
-  }
   if (mode === 'run' && steerShot && queue > 0) {
     // a pulsing ring on the launcher shows the stream can still be steered
-    const pu = 0.5 + 0.5 * Math.sin(time * 6);
+    const pu = 0.5 + 0.5 * Math.sin(time / 160);
     ctx.strokeStyle = `rgba(95,240,224,${0.4 + 0.5 * pu})`; ctx.lineWidth = 0.05;
-    ctx.beginPath(); ctx.arc(S.launchX, FLOOR - R, R + 0.12 + 0.06 * pu, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.arc(cannon.x ?? S.launchX, FLOOR - CAN_PIV, 0.36 + 0.06 * pu, 0, Math.PI * 2); ctx.stroke();
   }
   if ((mode === 'aim' || (steering && queue > 0)) && aim && aim.valid) {
     const pts = tracePath(aim.dx, aim.dy);
@@ -3224,6 +3309,12 @@ $('helpBtn').onclick = () => show('help');
 $('statsBtn').onclick = () => { $('statsBody').innerHTML = statsTable(); show('statsOv'); };
 $('statsClose').onclick = () => hide('statsOv');
 $('helpClose').onclick = () => hide('help');
+// help tabs
+for (const t of document.querySelectorAll('#help .tabs button')) t.onclick = () => {
+  for (const u of document.querySelectorAll('#help .tabs button')) u.classList.toggle('on', u === t);
+  for (const pn of document.querySelectorAll('#help .panel')) pn.classList.toggle('on', pn.dataset.panel === t.dataset.tab);
+  document.querySelector('#help .card').scrollTop = 0;
+};
 $('newBtn').onclick = () => show('confirm');
 $('confirmNo').onclick = () => hide('confirm');
 $('confirmYes').onclick = () => { hide('confirm'); hide('menu'); paused = false; resetRun(); newGame(); };

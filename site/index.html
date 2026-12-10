@@ -93,18 +93,32 @@
   table.stats tr.new td { color:var(--accent); }
   table.stats tr.new td:nth-child(2) { font-weight:800; }
   .statfoot { font-size:12px; margin:4px 0 14px !important; }
-  .legend div > span:last-child { color:#cfc6ea; }
-  .legend b { color:#fff; }
+  .legend b { color:#fff; font-weight:700; }
   .legend p b { color:var(--text); }
   /* body text in the phone's own font: the display font is hard to read in paragraphs */
   .legend { text-align:left; font-size:14px; line-height:1.45; letter-spacing:0;
     font-family:-apple-system, system-ui, "Segoe UI", Roboto, sans-serif; }
-  .legend b { font-weight:700; }
-  .legend h3 { font-family:"Lilita One", -apple-system, system-ui, sans-serif; font-weight:400; letter-spacing:.01em; }
-  .legend div { display:flex; gap:10px; align-items:flex-start; margin:8px 0; }
+  .legend h3 { font-family:"Lilita One", -apple-system, system-ui, sans-serif; font-weight:400; letter-spacing:.01em; margin:12px 0 4px; font-size:15px; color:var(--accent); }
+  .legend p { margin:8px 0; }
+  #help .card { height:min(640px, 100%); }
+  .legend .panel { display:none; } .legend .panel.on { display:block; }
+  /* tabs stay at the top while the card scrolls */
+  .tabs { position:sticky; top:-22px; z-index:1; display:flex; gap:4px; margin:4px -22px 0; padding:8px 12px; background:var(--panel); border-bottom:1px solid #2a2346; overflow-x:auto; }
+  .tabs button { flex:1 1 auto; padding:7px 8px; font-size:13px; border-radius:10px; white-space:nowrap; }
+  .tabs button.on { background:var(--accent); border-color:var(--accent); color:#1a1300; }
+  .legend .entry { display:block; margin:6px 0; border-radius:12px; }
+  .legend .entry > summary, .legend div.entry { display:flex; gap:10px; align-items:flex-start; list-style:none; }
+  .legend .entry > summary { cursor:pointer; padding:4px; margin:-4px; border-radius:12px; }
+  .legend .entry > summary::-webkit-details-marker { display:none; }
+  .legend .entry > summary > span::after { content:'More ▾'; display:block; font-size:11px; color:var(--accent); margin-top:2px; }
+  .legend details[open].entry > summary > span::after { content:'Less ▴'; }
+  .legend details[open].entry { background:#1d1636; padding:4px 4px 8px; }
+  .legend .entry > summary > span, .legend div.entry > span { color:#cfc6ea; }
+  .legend .entry i { font-style:normal; font-size:12px; color:var(--muted); }
+  .legend details.entry > p { margin:6px 2px 0 54px; color:#cfc6ea; font-size:13.5px; }
   /* help icons are drawn by the game itself (see drawHelpIcons in game.js) */
   .legend .ic { flex:0 0 40px; width:40px; height:40px; border:0; border-radius:10px; background:#1f0e3c; }
-  .legend h3 { margin:14px 0 4px; font-size:15px; color:var(--accent); }
+  .legend .ic.txt { display:flex; align-items:center; justify-content:center; font-size:22px; color:var(--accent); font-weight:700; }
   .good { color:#7ef0a8; } .bad { color:#ff7a8a; }
 </style>
 </head>
@@ -178,39 +192,53 @@
 
   <div class="overlay" id="help"><div class="card">
     <h2>How to play</h2>
+    <div class="tabs" role="tablist"><button role="tab" data-tab="basics" class="on">Basics</button><button role="tab" data-tab="balls">Balls</button><button role="tab" data-tab="bonus">Bonuses</button><button role="tab" data-tab="hazards">Hazards</button><button role="tab" data-tab="scenes">Scenes</button></div>
     <div class="legend">
-      <p>Drag anywhere to aim, let go to fire. Each hit takes 1 off a block. Blocks move down one row every turn. If one reaches the bottom, the game ends.</p>
-      <p>Your game saves after every turn. Close the app any time and it carries on where you left off.</p>
-      <h3>Helpful</h3>
-      <div><canvas class="ic" data-icon="plus"></canvas><span><b>+1 ball</b>: an extra ball from next turn.</span></div>
-      <div><canvas class="ic" data-icon="zap"></canvas><span><b>Lightning</b>: every pass hits each block along its line (row, column or both).</span></div>
-      <div><canvas class="ic" data-icon="scatter"></canvas><span><b>Scatter</b>: sends the ball off in a random upward direction.</span></div>
-      <div><canvas class="ic" data-icon="fire"></canvas><span><b>Fireball</b>: that ball does double damage (stacks up to ×8).</span></div>
-      <div><canvas class="ic" data-icon="life"></canvas><span><b>Extra life</b>: that ball bounces off the floor 2 more times instead of stopping. A blue ring round the ball shows the bounces it has left, one segment each.</span></div>
-      <div><canvas class="ic" data-icon="split"></canvas><span><b>Splitter</b>: splits the ball in two for this turn.</span></div>
-      <div><canvas class="ic" data-icon="freeze"></canvas><span><b>Freeze</b>: blocks don't move down after this turn.</span></div>
-      <div><canvas class="ic" data-icon="halve"></canvas><span><b>Halver</b>: halves the blocks around it.</span></div>
-      <div><canvas class="ic" data-icon="robot"></canvas><span><b>Robot block</b> (from level 15): when destroyed it becomes a robot. While balls are flying it hops from block to block, stomping each one it lands on for half the block's starting value. It powers down after 8 stomps; the number beside it shows how many are left.</span></div>
-      <div><canvas class="ic" data-icon="cat"></canvas><span><b>Cat block</b> (rare, from level 10): break it and a cat drops out, twisting upright to land on its feet. For 4 turns it prowls the floor and plays with balls coming back down. Some it pats back up into play; some it pounces on and hoards in a pile of tangled wool (lost for that turn). Once the pile is big enough, hit it with a ball on its way down to <b>untangle</b> it: +1 Double barrel.</span></div>
-      <div><canvas class="ic" data-icon="penguin"></canvas><span><b>Penguin block</b> (rare, from level 12): break it and three penguins flap down to the floor. For 5 turns they chase the balls coming back down. Some they throw back up as snowballs; others they pack into ice bricks to build an igloo. Once the igloo is finished, hit it with a ball on its way down for a <b>snowsplash</b>: +1 Double barrel. They then start building again.</span></div>
-      <div><canvas class="ic" data-icon="rocket"></canvas><span><b>Rocket balls</b> (from level 8): sometimes hidden inside a block and revealed when it breaks. Touch it with a ball to collect it. For your next 3 shots, 1 ball in 20 is a rocket that hits much harder. The status bar shows how many shots are left.</span></div>
-      <div><canvas class="ic" data-icon="steer"></canvas><span><b>Steering joystick</b> (from level 20, rare, but at least one every 70 levels or so): hidden in blocks the same way. For your next 2 shots, drag while the balls are still coming out to change where the rest of the stream goes.</span></div>
-      <div><canvas class="ic" data-icon="missile"></canvas><span><b>Guided missiles</b> (from level 15): hidden in blocks the same way. For your next 3 shots, 1 ball in 30 is a missile that steers itself to the lowest block, wherever you aimed, and destroys it, with a light knock to the blocks either side.</span></div>
-      <p><b>Scenes:</b> at level 100, and every 50 levels after, a scene takes over for a few turns. It is picked at random, never the same one twice in a row.</p>
-      <div><canvas class="ic" data-icon="orb"></canvas><span><b>Doom Orb</b> (a scene): a giant steampunk sphere rolls in from one side, shooting the blocks in its way to pieces with its death ray. It moves down a row each turn like a giant block, and if it reaches the bottom the game is over. Balls bounce off it, except for its glowing slot (look for the orange arrow) on the top or sides. Get a ball into the slot to blow it up: the explosion clears the whole board and gives you 5 Double barrels.</span></div>
-      <div><canvas class="ic" data-icon="bean"></canvas><span><b>Beanstalk</b> (a scene): a block hides a magic bean. Break it and the bean drops, rolls to the nearer side and sprouts a beanstalk that winds up through the gaps. Balls pass straight through the stalk, but it wipes out any black holes and lightning in its way. Bean leaves sprout in the spaces beside it: each takes 20 hits to clear, and they shield the blocks behind. Each stalk carries two seed pods: hit one and its bean drops and sprouts another beanstalk where it lands (up to 3). Clear every leaf and a golden goose egg drops from the top of a stalk, smashing every block below it, and cracks open for +10 balls and a Double barrel. Otherwise more leaves sprout each turn, and after 4 turns the stalks wither and the leaves fall away.</span></div>
-      <div><canvas class="ic" data-icon="flamingo"></canvas><span><b>Flamingo Fever</b> (a scene): for 5 turns flamingos strut along pink ledges. A ball that hits a flamingo's head is eaten and lost for good, though bonus balls (the second stream of a Double barrel, splitter and scatter balls) cost nothing. Hit their bodies to wear them down (the number on each one); chase one off and it gives back everything it ate. Their eggs hatch into more flamingos after 2 turns: crack them first for +3 balls. Chase off every flamingo and egg for +5 balls and a Double barrel; any still there at the end fly off with what they ate. Stored Double barrels help a lot.</span></div>
-      <div><canvas class="ic" data-icon="chain"></canvas><span><b>Chain set</b> (from level 12): three blocks (four from level 40) with violet outlines and numbered badges. Destroy them in number order and the last one sets off a chain reaction: lightning jumps from block to block, hitting each one hard. Destroy one out of order, by any means, and the chain breaks.</span></div>
-      <div><canvas class="ic" data-icon="portal"></canvas><span><b>Portals</b> (from level 10, now and then): they work both ways. A ball going into an orange portal comes out of a blue one, and a ball going into a blue portal comes out of an orange one, still heading the same way. When there's more than one portal on the other side, balls are shared out between them in turn. If all of a portal's partners scroll off, it winks out too.</span></div>
-      <div><canvas class="ic" data-icon="bomb"></canvas><span><b>Bomb block</b>: when destroyed, blasts the 8 blocks around it for three times the level it appeared on, and the ring beyond that for the level itself.</span></div>
-      <h3>Avoid</h3>
-      <div><canvas class="ic" data-icon="hole"></canvas><span><b>Black hole</b>: swallows any ball that touches it, for the rest of the turn. Stays until it scrolls off.</span></div>
-      <div><canvas class="ic" data-icon="ufo"></canvas><span><b>UFO</b> (from level 25): glides over the board for a few turns. Balls in its green tractor beam get pulled up and taken. The dots under it show how many turns it has left. Set off a bomb near it to shoot it down: every ball it stole bursts back out into play, and you win a Double barrel.</span></div>
-      <div><canvas class="ic" data-icon="double"></canvas><span><b>Doubler</b>: doubles the blocks around it.</span></div>
-      <h3>Board clear bonus</h3>
-      <p>Clear every block on the screen to earn a <b>Double barrel ⇈</b>. They save up. Tap the ⇈ button before a shot to fire two streams side by side, doubling your balls for that shot.</p>
-      <p>Sound can be switched off from the ❚❚ menu. On iPhone, sound is silent while the ring/silent switch is set to silent.</p>
-      <p>Specials are used up at the end of a turn once touched. <b>»</b> speeds things up, <b>⤓</b> calls the balls back, <b>↶</b> undoes your last shot.</p>
+      <section class="panel on" data-panel="basics">
+        <p>Drag anywhere to aim, let go to fire. Each hit takes 1 off a block. Blocks move down one row every turn. If one reaches the bottom, the game ends.</p>
+        <p>Round specials on the board change your balls, help you or get in your way: see the other tabs. Specials are used up at the end of a turn once touched.</p>
+        <p><b>»</b> speeds things up, <b>⤓</b> calls the balls back, <b>↶</b> undoes your last shot.</p>
+        <p><b>Double barrel ⇈</b>: tap the ⇈ button before a shot to fire two streams side by side, doubling your balls for that shot. You win them by clearing the board and from several bonuses, and they save up.</p>
+        <p>Your game saves after every turn. Close the app any time and it carries on where you left off.</p>
+        <p>Sound can be switched off from the ❚❚ menu. On iPhone, sound is silent while the ring/silent switch is set to silent.</p>
+      </section>
+      <section class="panel" data-panel="balls">
+        <h3>Ball modifiers</h3>
+        <div class="entry"><canvas class="ic" data-icon="plus"></canvas><span><b>+1 ball</b><br>An extra ball from next turn.</span></div>
+        <div class="entry"><canvas class="ic" data-icon="scatter"></canvas><span><b>Scatter</b><br>Sends the ball off in a random upward direction.</span></div>
+        <div class="entry"><canvas class="ic" data-icon="fire"></canvas><span><b>Fireball</b><br>That ball does double damage, stacking up to ×8.</span></div>
+        <details class="entry"><summary><canvas class="ic" data-icon="life"></canvas><span><b>Extra life</b><br>The ball bounces off the floor 2 more times instead of stopping.</span></summary><p>A blue ring round the ball shows the bounces it has left, one segment each.</p></details>
+        <div class="entry"><canvas class="ic" data-icon="split"></canvas><span><b>Splitter</b><br>Splits the ball in two for this turn.</span></div>
+        <details class="entry"><summary><canvas class="ic" data-icon="portal"></canvas><span><b>Portals</b> <i>from level 10</i><br>Balls go in one colour and come out the other.</span></summary><p>They work both ways. A ball going into an orange portal comes out of a blue one, and a ball going into a blue portal comes out of an orange one, still heading the same way. When there's more than one portal on the other side, balls are shared out between them in turn. If all of a portal's partners scroll off, it winks out too.</p></details>
+        <details class="entry"><summary><canvas class="ic" data-icon="rocket"></canvas><span><b>Rocket balls</b> <i>from level 8</i><br>For 3 shots, 1 ball in 20 hits much harder.</span></summary><p>Sometimes hidden inside a block and revealed when it breaks. Touch it with a ball to collect it. The status bar shows how many shots are left.</p></details>
+        <details class="entry"><summary><canvas class="ic" data-icon="missile"></canvas><span><b>Guided missiles</b> <i>from level 15</i><br>For 3 shots, 1 ball in 30 hunts down a block.</span></summary><p>Hidden in blocks the same way as rockets. The missile steers itself to the lowest block, wherever you aimed, and destroys it, with a light knock to the blocks either side.</p></details>
+        <details class="entry"><summary><canvas class="ic" data-icon="steer"></canvas><span><b>Steering joystick</b> <i>rare, from level 20</i><br>For 2 shots, steer the stream while it is still firing.</span></summary><p>Hidden in blocks the same way as rockets, and turns up at least once every 70 levels or so. Drag while the balls are still coming out to change where the rest of the stream goes. A cyan ring on the launcher shows it is active.</p></details>
+      </section>
+      <section class="panel" data-panel="bonus">
+        <h3>Bonuses</h3>
+        <div class="entry"><canvas class="ic" data-icon="zap"></canvas><span><b>Lightning</b><br>Every pass hits each block along its line: row, column or both.</span></div>
+        <div class="entry"><canvas class="ic" data-icon="freeze"></canvas><span><b>Freeze</b><br>Blocks don't move down after this turn.</span></div>
+        <div class="entry"><canvas class="ic" data-icon="halve"></canvas><span><b>Halver</b><br>Halves the blocks around it.</span></div>
+        <details class="entry"><summary><canvas class="ic" data-icon="bomb"></canvas><span><b>Bomb block</b><br>Blasts the blocks around it when destroyed.</span></summary><p>It hits the 8 blocks around it for three times the level it appeared on, and the ring beyond that for the level itself.</p></details>
+        <details class="entry"><summary><canvas class="ic" data-icon="chain"></canvas><span><b>Chain set</b> <i>from level 12</i><br>Destroy the numbered blocks in order for a chain reaction.</span></summary><p>Three blocks (four from level 40) with violet outlines and numbered badges. Destroy them in number order and the last one sets off a chain reaction: lightning jumps from block to block, hitting each one hard. Destroy one out of order, by any means, and the chain breaks.</p></details>
+        <details class="entry"><summary><canvas class="ic" data-icon="robot"></canvas><span><b>Robot block</b> <i>from level 15</i><br>Becomes a robot that stomps on blocks.</span></summary><p>While balls are flying it hops from block to block, stomping each one it lands on for half the block's starting value. It powers down after 8 stomps; the number beside it shows how many are left.</p></details>
+        <details class="entry"><summary><canvas class="ic" data-icon="cat"></canvas><span><b>Cat block</b> <i>rare, from level 10</i><br>A cat plays with your returning balls. Untangle its wool for +1 ⇈.</span></summary><p>The cat drops out, twisting upright to land on its feet. For 4 turns it prowls the floor. Some balls it pats back up into play; some it pounces on and hoards in a pile of tangled wool (lost for that turn). Once the pile is big enough, hit it with a ball on its way down to untangle it: +1 Double barrel.</p></details>
+        <details class="entry"><summary><canvas class="ic" data-icon="penguin"></canvas><span><b>Penguin block</b> <i>rare, from level 12</i><br>Penguins throw snowballs and build an igloo. Splash it for +1 ⇈.</span></summary><p>Three penguins flap down to the floor and stay for 5 turns, chasing the balls coming back down. Some they throw back up as snowballs; others they pack into ice bricks for an igloo. Once the igloo is finished, hit it with a ball on its way down for a snowsplash: +1 Double barrel. They then start building again.</p></details>
+        <div class="entry"><span class="ic txt">⇈</span><span><b>Board clear</b><br>Clear every block on the screen for a Double barrel.</span></div>
+      </section>
+      <section class="panel" data-panel="hazards">
+        <h3>Hazards</h3>
+        <details class="entry"><summary><canvas class="ic" data-icon="hole"></canvas><span><b>Black hole</b><br>Swallows any ball that touches it, for the rest of the turn.</span></summary><p>It stays until it scrolls off the bottom.</p></details>
+        <div class="entry"><canvas class="ic" data-icon="double"></canvas><span><b>Doubler</b><br>Doubles the blocks around it.</span></div>
+        <details class="entry"><summary><canvas class="ic" data-icon="ufo"></canvas><span><b>UFO</b> <i>from level 25</i><br>Beams up your balls. Bomb it to get them back.</span></summary><p>It glides over the board for a few turns. Balls in its green tractor beam get pulled up and taken. The dots under it show how many turns it has left. Set off a bomb near it to shoot it down: every ball it stole bursts back out into play, and you win a Double barrel.</p></details>
+      </section>
+      <section class="panel" data-panel="scenes">
+        <h3>Scenes</h3>
+        <p>At level 100, and every 50 levels after, a scene takes over for a few turns. It is picked at random, never the same one twice in a row.</p>
+        <details class="entry"><summary><canvas class="ic" data-icon="orb"></canvas><span><b>Doom Orb</b><br>A giant sphere blasts its way in. Hit its slot before it reaches the bottom.</span></summary><p>It rolls in from one side, shooting the blocks in its way to pieces with its death ray. It moves down a row each turn like a giant block, and if it reaches the bottom the game is over. Balls bounce off it, except for its glowing slot (look for the orange arrow) on the top or sides, which is somewhere new each time. Get a ball into the slot to blow it up: the explosion clears the whole board and gives you 5 Double barrels.</p></details>
+        <details class="entry"><summary><canvas class="ic" data-icon="bean"></canvas><span><b>Beanstalk</b><br>Beanstalks grow through the board. Clear their leaves for a golden egg.</span></summary><p>A block hides a magic bean. Break it and the bean drops, rolls to the nearer side and sprouts a beanstalk that winds up through the gaps. Balls pass straight through the stalk, but it wipes out any black holes and lightning in its way. Bean leaves sprout in the spaces beside it: each takes 20 hits to clear, and they shield the blocks behind. Each stalk carries two seed pods: hit one and its bean drops and sprouts another beanstalk where it lands (up to 3). Clear every leaf and a golden goose egg drops from the top of a stalk, smashing every block below it, and cracks open for +10 balls and a Double barrel. Otherwise more leaves sprout each turn, and after 4 turns the stalks wither and the leaves fall away.</p></details>
+        <details class="entry"><summary><canvas class="ic" data-icon="flamingo"></canvas><span><b>Flamingo Fever</b><br>Flamingos eat balls that hit their heads. Chase them all off.</span></summary><p>For 5 turns flamingos strut along pink ledges. A ball that hits a flamingo's head is eaten and lost for good, though bonus balls (the second stream of a Double barrel, splitter and scatter balls) cost nothing. Hit their bodies to wear them down (the number on each one); chase one off and it gives back everything it ate. Their eggs hatch into more flamingos after 2 turns: crack them first for +3 balls. Chase off every flamingo and egg for +5 balls and a Double barrel; any still there at the end fly off with what they ate. Stored Double barrels help a lot.</p></details>
+      </section>
     </div>
     <div class="btns"><button class="primary" id="helpClose">Got it</button></div>
   </div></div>
