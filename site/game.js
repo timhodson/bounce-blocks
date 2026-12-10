@@ -1703,7 +1703,7 @@ function drawMoon(time) {
 // A rare penguin block. Break it and three penguins flap down to the floor. For a few turns they
 // waddle after the balls coming back down. A caught ball is either thrown back up into play as a
 // snowball or packed into an ice brick for their igloo. Once the igloo is finished, a returning ball
-// that hits it sets off a snowsplash: 5 Double barrels, and the penguins start building again.
+// that hits it sets off a snowsplash: 1 Double barrel, and the penguins start building again.
 const PENG_TURNS = 5, IGLOO_BRICKS = 6, IGLOO_R = 0.62, PENG_SCALE = 1.5;
 function spawnPenguins(b) {
   st('penguins'); Sound.play('squawk');
@@ -1746,11 +1746,11 @@ function iglooHit(o) {
   const ig = p.igloo, dx = o.x - ig.x, dy = o.y - FLOOR;
   if (dy > 0 || Math.hypot(dx, dy) > IGLOO_R + R) return;
   ig.built = 0; ig.wob = 0;
-  S.barrels = (S.barrels || 0) + 5; st('splashes');
+  S.barrels = (S.barrels || 0) + 1; st('splashes');
   for (let k = 0; k < 4; k++) burst(ig.x + (Math.random() - 0.5) * 0.8, FLOOR - 0.3 - Math.random() * 0.3, k % 2 ? '#ffffff' : '#9fdcff', 22);
   flashes.push({ c: ig.x - 1, r: FLOOR - 1.2, w: 2, h: 1.2, color: '200,235,255', t: 0.4 });
   shake = 0.25; Sound.play('splash');
-  banner = { t: 0, life: 2.2, title: 'SNOWSPLASH!', sub: '+5 Double barrels ⇈', hue: 200 };
+  banner = { t: 0, life: 2.2, title: 'SNOWSPLASH!', sub: '+1 Double barrel ⇈', hue: 200 };
   for (const k of p.birds) if (!k.fall) { k.state = 'cheer'; k.t = 0; }
   updateHud();
 }
