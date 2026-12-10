@@ -3078,12 +3078,17 @@ function draw(time) {
   for (const bm of beams) {
     const f = bm.t / (bm.life || 0.3);
     // a fresh jagged shape every frame makes it crackle
+    // a soft haze that fades out across the line, so it never shows the cell edges
+    const m = (bm.h ? bm.r : bm.c) + 0.5, sp = 0.85;
+    const g = bm.h ? ctx.createLinearGradient(0, m - sp, 0, m + sp) : ctx.createLinearGradient(m - sp, 0, m + sp, 0);
+    g.addColorStop(0, 'rgba(120,210,255,0)'); g.addColorStop(0.5, `rgba(120,210,255,${0.13 * f})`); g.addColorStop(1, 'rgba(120,210,255,0)');
+    ctx.fillStyle = g;
+    if (bm.h) ctx.fillRect(0, m - sp, W, sp * 2); else ctx.fillRect(m - sp, 0, sp * 2, FLOOR);
     for (let k = 0; k < 2; k++) {
-      if (bm.h) bolt(0, bm.r + 0.5, W, bm.r + 0.5, 16, 0.16, f, 0.06, Math.random, true);
-      else bolt(bm.c + 0.5, 0, bm.c + 0.5, FLOOR, 22, 0.16, f, 0.06, Math.random, true);
+      const al = k ? f * 0.5 : f * 0.85, wd = k ? 0.035 : 0.05;
+      if (bm.h) bolt(0, m, W, m, 16, 0.2, al, wd, Math.random, true);
+      else bolt(m, 0, m, FLOOR, 22, 0.2, al, wd, Math.random, true);
     }
-    ctx.fillStyle = `rgba(120,210,255,${0.18 * f})`;
-    if (bm.h) ctx.fillRect(0, bm.r + 0.1, W, 0.8); else ctx.fillRect(bm.c + 0.1, 0, 0.8, FLOOR);
   }
 
   // particles
