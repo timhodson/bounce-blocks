@@ -648,6 +648,7 @@ function triggerItem(it, ball) {
       flashes.push({ c: it.c - 1, r: it.r - 1, w: 3, h: 3, color: '255,70,100', t: 0.35 });
       removeItem(it); break;
     case 'portalIn': case 'portalOut': {
+      if (ball.missile) break;   // missiles fly straight over portals and black holes
       // two-way: orange sends to blue, blue sends back to orange. With several
       // portals on the other side, balls are shared out between them in turn.
       const into = it.kind === 'portalIn';
@@ -662,6 +663,7 @@ function triggerItem(it, ball) {
       break;
     }
     case 'hole':
+      if (ball.missile) break;
       ball.dead = true; burst(ball.x, ball.y, '#9b6bff', 5); break;
   }
 }
@@ -990,10 +992,18 @@ function missileTarget(o) {
   return best;
 }
 function steerMissile(o, h) {
-  if (!o.target || !S.blocks.includes(o.target)) o.target = missileTarget(o);
+  if (!o.target || !S.blocks.includes(o.target)) { o.target = missileTarget(o); o.chase = 0; }
+  o.age = (o.age || 0) + h; o.chase = (o.chase || 0) + h;
+  // Something in the way (the orb, a ledge, a wall of blocks)? After a while chasing one block,
+  // switch to the nearest other one; as a last resort, blow up the nearest block outright.
+  if (o.target && o.chase > 1.2) {
+    let best = null, bd = Infinity;
+    for (const b of S.blocks) { if (b === o.target) continue; const d = Math.hypot(b.c + 0.5 - o.x, b.r + 0.5 - o.y); if (d < bd) { bd = d; best = b; } }
+    if (best) { o.target = best; o.chase = 0; }
+  }
+  if (o.age > 3.5 && o.target) { missileBlast(o, o.target); return; }
   const t = o.target;
   if (!t) { o.missile = false; o.rocket = true; o.power = rocketPower(); fixAngle(o); return; }   // nothing left to chase
-  o.age = (o.age || 0) + h;
   const want = Math.atan2(t.r + 0.5 - o.y, t.c + 0.5 - o.x), cur = Math.atan2(o.vy, o.vx);
   let d = want - cur; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI;
   const rate = 7 + o.age * 8, turn = Math.max(-rate * h, Math.min(rate * h, d)), a = cur + turn, sp = SPEED * 0.75;
