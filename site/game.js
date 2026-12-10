@@ -75,6 +75,20 @@ function commitGame() {
   }
   S.stats.committed = true;
   try { localStorage.setItem(STATS_KEY, JSON.stringify(a)); } catch (e) {}
+  // the last few games, newest first
+  const h = loadHistory();
+  h.unshift({ level: g.level, blocks: g.blocks || 0, time: g.time || 0, at: Date.now(), quit: mode !== 'over' });
+  try { localStorage.setItem(HISTORY_KEY, JSON.stringify(h.slice(0, 10))); } catch (e) {}
+}
+const HISTORY_KEY = 'bounceblocks.history.v1';
+function loadHistory() { try { const h = JSON.parse(localStorage.getItem(HISTORY_KEY)); if (Array.isArray(h)) return h; } catch (e) {} return []; }
+function historyList(n) {
+  const h = loadHistory().slice(0, n);
+  if (!h.length) return '';
+  const day = t => { const d = new Date(t), now = new Date(); const diff = Math.round((new Date(now.toDateString()) - new Date(d.toDateString())) / 864e5);
+    return diff === 0 ? 'Today' : diff === 1 ? 'Yesterday' : d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' }); };
+  const top = Math.max(...h.map(g => g.level));
+  return '<ol class="recent">' + h.map(g => `<li${g.level === top ? ' class="top"' : ''}><b>Level ${g.level}</b><span>${fmtStat('blocks', g.blocks)} blocks · ${fmtStat('time', g.time)}${g.quit ? ' · quit' : ''}</span><small>${day(g.at)}</small></li>`).join('') + '</ol>';
 }
 function fmtStat(k, v) {
   v = Math.round(v || 0);
@@ -107,6 +121,8 @@ function statsTable() {
     html += `<tr class="${r.isNew ? 'new' : ''}"><td>${label}</td><td>${fmtStat(k, r.cur)}${r.isNew ? ' ★' : ''}</td><td>${fmtStat(k, r.bestV)}</td><td>${tot}</td></tr>`;
   }
   const games = a.games + (done ? 0 : 1);
+  const recent = historyList(10);
+  if (recent) html += `</table></details><details class="more"><summary>Recent games</summary>${recent}`;
   return html + `</table></details><p class="statfoot">Game ${games.toLocaleString()} · ★ = new best</p>`;
 }
 
@@ -3099,7 +3115,30 @@ updateHud();
 if (mode === 'over') showOver();
 // On load, ask about sound: phones only let audio start from a tap, so the answer doubles as
 // that tap. On a first visit, how to play follows.
+// Installed to the home screen? Browsers say so through the display mode (and iOS through
+// navigator.standalone). If not, the welcome card suggests installing: Android/desktop Chrome
+// can show its own install prompt, iOS needs Share → Add to Home Screen.
+const installed = () => matchMedia('(display-mode: standalone)').matches || matchMedia('(display-mode: fullscreen)').matches || navigator.standalone === true;
+let installPrompt = null;
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); installPrompt = e; installTip(); });
+addEventListener('appinstalled', () => { installPrompt = null; installTip(); });
+function installTip() {
+  const el = $('installTip');
+  if (installed() || localStorage.getItem('bounceblocks.noInstallTip')) { el.innerHTML = ''; return; }
+  const ios = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const msg = installPrompt ? '<button id="installBtn">📲 Install the app</button>'
+    : ios ? 'To install: tap <b>Share</b> <span class="share">⬆︎</span> then <b>Add to Home Screen</b>.'
+    : 'Install it from your browser\'s menu to play full screen and offline.';
+  el.innerHTML = `<span>${msg}</span><button class="x" id="installX" aria-label="Don't show again">✕</button>`;
+  if ($('installBtn')) $('installBtn').onclick = async () => { installPrompt.prompt(); try { await installPrompt.userChoice; } catch (e) {} installPrompt = null; installTip(); };
+  $('installX').onclick = () => { localStorage.setItem('bounceblocks.noInstallTip', '1'); installTip(); };
+}
 function askSound() {
+  $('welcomeBest').textContent = Math.max(best, ...loadHistory().map(g => g.level));
+  $('welcomeNow').textContent = S && S.level > 1 && mode !== 'over' ? `Game in progress: level ${S.level}` : '';
+  const recent = historyList(5);
+  $('welcomeRecent').innerHTML = recent && '<small class="recentHead">Recent games</small>' + recent;
+  installTip();
   $('soundOnBtn').classList.toggle('primary', Sound.on);
   $('soundOffBtn').classList.toggle('primary', !Sound.on);
   show('soundAsk');

@@ -58,6 +58,20 @@
   .tile small { font-size:10px; color:var(--muted); text-transform:uppercase; letter-spacing:.05em; }
   .tile b { font-family:'Russo One', sans-serif; font-weight:400; font-size:22px; }
   .tile span { font-size:11px; color:var(--muted); }
+  .bestline { display:flex; flex-direction:column; align-items:center; margin:2px 0 4px; }
+  .bestline small { font-size:10px; color:var(--muted); text-transform:uppercase; letter-spacing:.06em; }
+  .bestline b { font-family:'Russo One', sans-serif; font-weight:400; font-size:40px; color:var(--accent); line-height:1.1; }
+  p.now { margin:0 0 6px; font-size:13px; } p.now:empty { display:none; }
+  ol.recent { list-style:none; margin:4px 0 8px; padding:0; display:flex; flex-direction:column; gap:4px; text-align:left; }
+  ol.recent li { display:grid; grid-template-columns:auto 1fr auto; align-items:baseline; gap:8px; background:#1d1636; border:1px solid #3a2f5c; border-radius:10px; padding:6px 10px; font-size:12px; }
+  ol.recent li b { font-family:'Russo One', sans-serif; font-weight:400; font-size:14px; }
+  ol.recent li span, ol.recent li small { color:var(--muted); } ol.recent li small { font-size:11px; }
+  .recentHead { display:block; text-align:left; font-size:10px; color:var(--muted); text-transform:uppercase; letter-spacing:.06em; margin-top:4px; }
+  ol.recent li.top { border-color:var(--accent); } ol.recent li.top b { color:var(--accent); }
+  #installTip { display:flex; align-items:center; gap:8px; margin:4px 0 8px; padding:8px 10px; border-radius:10px; background:#152a38; border:1px solid #2f6a8a; font-size:12px; text-align:left; }
+  #installTip:empty { display:none; }
+  #installTip > span { flex:1; } #installTip .share { display:inline-block; padding:0 4px; border:1px solid #5aa9d6; border-radius:4px; }
+  #installTip button { margin:0; } #installTip button.x { flex:0 0 auto; width:auto; padding:2px 8px; background:none; border:none; color:var(--muted); font-size:14px; }
   .tile.new { border-color:var(--accent); } .tile.new b { color:var(--accent); }
   details.more { text-align:left; margin:4px 0; }
   details.more summary { cursor:pointer; color:var(--muted); font-size:14px; padding:6px 0; list-style:none; text-align:center; }
@@ -123,6 +137,10 @@
 
   <div class="overlay" id="soundAsk"><div class="card">
     <h2>Bounce Blocks</h2>
+    <div class="bestline"><small>Best level</small><b id="welcomeBest">1</b></div>
+    <p id="welcomeNow" class="now"></p>
+    <div id="welcomeRecent"></div>
+    <div id="installTip"></div>
     <p>Play with sound?</p>
     <div class="btns">
       <button id="soundOnBtn">🔊 Sound on</button>
