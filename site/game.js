@@ -2912,7 +2912,11 @@ function updateHud() {
 }
 function showOver() {
   Sound.play('over');
-  $('overInfo').textContent = `You reached level ${S.level}. Best: ${best}.`;
+  // level reached and best level side by side; a new record lights up
+  const prevBest = Math.max(loadAllTime().best.level || 0, ...loadHistory().map(g => g.level));
+  const isNew = prevBest > 0 && S.level > prevBest, top = Math.max(best, S.level, prevBest);
+  $('overInfo').innerHTML = `<div class="scores"><div class="bestline"><small>Level reached</small><b class="cur">${S.level}</b></div>`
+    + `<div class="bestline"><small>Best level</small><b>${top}</b></div></div>${isNew ? '<p class="newbest">★ New best level!</p>' : ''}`;
   $('overStats').innerHTML = statsTable();
   $('overUndoBtn').style.display = undoSnap ? '' : 'none';
   show('over');
