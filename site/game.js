@@ -41,7 +41,7 @@ let undoSnap = null;
 let best = +(localStorage.getItem(BEST_KEY) || 1);
 let mode = 'aim'; // aim | run | over
 let balls = [], queue = 0, launchTimer = 0, aimDir = null, firstLand = null;
-let runTime = 0, realTime = 0, speedMult = 1, fast = false, acc = 0, collected = 0, freezeNext = false;
+let idleT = 0, runTime = 0, realTime = 0, speedMult = 1, fast = false, acc = 0, collected = 0, freezeNext = false;
 let beams = [], parts = [], flashes = [];
 let rockets = [], portalTurn = 0, portalBack = 0;
 let paused = false, shake = 0, shx = 0, shy = 0;
@@ -1751,10 +1751,10 @@ function iglooHit(o) {
   flashes.push({ c: ig.x - 1, r: FLOOR - 1.2, w: 2, h: 1.2, color: '200,235,255', t: 0.4 });
   shake = 0.25; Sound.play('splash');
   banner = { t: 0, life: 2.2, title: 'SNOWSPLASH!', sub: '+1 Double barrel ⇈', hue: 200 };
-  for (const k of p.birds) if (!k.fall) { k.state = 'cheer'; k.t = 0; }
+  for (const k of p.birds) if (!k.fall && !k.carry) { k.state = 'cheer'; k.t = 0; }   // not one mid-throw
   updateHud();
 }
-function pengBusy() { const p = S.peng; return !!p && p.birds.some(k => k.carry === 'snow'); }
+function pengBusy() { const p = S.peng; return !!p && !p.leave && p.birds.some(k => k.carry === 'snow' && !k.fall); }
 function updatePenguins(dt) {
   const p = S.peng; if (!p) return;
   if (p.igloo.wob > 0) p.igloo.wob -= dt;
@@ -1774,6 +1774,7 @@ function updatePenguins(dt) {
       if (Math.abs(k.face - k.dir) < 0.3) k.x += k.vx * dt;
       continue;
     }
+    if (k.carry === 'snow' && k.state !== 'wind') { k.state = 'wind'; k.t = 0; }   // holding a snowball: always throw it
     if (k.state === 'cheer') { ease(0); k.x += k.vx * dt; if (k.t > 1) { k.state = 'walk'; k.t = 0; } continue; }
     if (k.state === 'wind') {   // wind up and throw the snowball
       ease(0); k.x += k.vx * dt;
@@ -1911,6 +1912,57 @@ function drawPenguins(time) {
   for (const k of p.birds) drawPenguin(k, time);
 }
 
+// ---------- the side launcher for rockets and missiles ----------
+// While you hold rockets or missiles (or they are in this shot), a twin-tube launcher stands beside
+// the cannon: the orange tube fires rockets, the red one missiles. They share it, firing in turn
+// when you have both. It goes on the roomier side; the ball-count sign moves to the other.
+const pod = { up: 0, kick: { rocket: 0, missile: 0 } };
+function podShown() { const pw = S.power || {}; return !!(pw.rocket || pw.missile || (mode === 'run' && (rocketShot || missileShot))); }
+function podDir(x) { return W - x >= x ? 1 : -1; }
+function podX(x) { return Math.max(0.25, Math.min(W - 0.25, x + podDir(x) * 0.62)); }
+function signX(x) {
+  if (!podShown() && pod.up <= 0) return x + (x > W - 1.2 ? -1 : 1) * 0.66;
+  const d = podDir(x), other = d > 0 ? x : W - x;
+  return other >= 0.95 ? x - d * 0.66 : x + d * 1.3;   // no room the other side: stand beyond the launcher
+}
+function drawPod(time, dt) {
+  pod.up += ((podShown() ? 1 : 0) - pod.up) * Math.min(1, dt * 5);
+  for (const k in pod.kick) pod.kick[k] = Math.max(0, pod.kick[k] - dt * 6);
+  if (pod.up < 0.02) return;
+  const x = podX(cannon.x), pw = S.power || {}, a = cannon.ang, live = mode === 'run';
+  const hasR = pw.rocket > 0 || (live && rocketShot), hasM = pw.missile > 0 || (live && missileShot);
+  ctx.save(); ctx.translate(0, (1 - pod.up) * 0.6); ctx.globalAlpha *= pod.up;
+  ctx.translate(x, FLOOR); ctx.scale(1.3, 1.3); ctx.translate(-x, -FLOOR);   // a touch bigger
+  const py = FLOOR - 0.3;
+  // tripod
+  ctx.strokeStyle = '#4a4655'; ctx.lineWidth = 0.04; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(x - 0.15, FLOOR); ctx.lineTo(x, py); ctx.lineTo(x + 0.15, FLOOR); ctx.moveTo(x, py); ctx.lineTo(x, FLOOR); ctx.stroke();
+  // twin tubes, aimed with the cannon
+  ctx.save(); ctx.translate(x, py); ctx.rotate(a);
+  const tube = (off, kind, on, band) => {
+    const k = pod.kick[kind] * 0.06;
+    ctx.save(); ctx.translate(-k, off);
+    const g = ctx.createLinearGradient(0, -0.05, 0, 0.05);
+    g.addColorStop(0, on ? '#8d8898' : '#5a5664'); g.addColorStop(1, on ? '#2e2a36' : '#25222c');
+    ctx.fillStyle = g; roundRect(-0.08, -0.05, 0.42, 0.1, 0.03); ctx.fill();
+    ctx.fillStyle = on ? band : '#3e3a46'; ctx.fillRect(0.02, -0.05, 0.05, 0.1); ctx.fillRect(0.24, -0.05, 0.04, 0.1);
+    if (on) {   // warhead ready in the mouth
+      ctx.fillStyle = kind === 'rocket' ? '#ff7a3d' : '#e8e8f0';
+      ctx.beginPath(); ctx.moveTo(0.33, -0.035); ctx.lineTo(0.42, 0); ctx.lineTo(0.33, 0.035); ctx.closePath(); ctx.fill();
+      if (kind === 'missile') { ctx.fillStyle = '#ff5a6e'; ctx.beginPath(); ctx.moveTo(0.39, -0.012); ctx.lineTo(0.42, 0); ctx.lineTo(0.39, 0.012); ctx.closePath(); ctx.fill(); }
+    }
+    if (pod.kick[kind] > 0.5) {   // muzzle flash
+      ctx.fillStyle = `rgba(255,200,90,${pod.kick[kind] - 0.4})`; ctx.beginPath(); ctx.arc(0.44, 0, 0.08, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.restore();
+  };
+  tube(-0.055, 'rocket', hasR, '#ff7a3d');
+  tube(0.055, 'missile', hasM, '#ff5a6e');
+  ctx.fillStyle = '#c8963e'; ctx.beginPath(); ctx.arc(0, 0, 0.05, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+  ctx.restore();
+}
+
 // ---------- the launcher: a steampunk cannon ----------
 // The cannon rolls to where the balls will be fired from and swings its barrel to follow your aim.
 // Each shot kicks it back and puffs steam. A sign on a stake beside it shows how many balls you have
@@ -1958,6 +2010,7 @@ function drawCannon(time) {
     const mx = x + ca * (CAN_LEN + 0.02 - c.kick * 0.07), my = py + sa * (CAN_LEN + 0.02 - c.kick * 0.07);
     ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(mx, my, R * 0.85, 0, Math.PI * 2); ctx.fill();
   }
+  drawPod(time, dt);
   // carriage: iron base with two cog wheels
   const base = ctx.createLinearGradient(0, FLOOR - 0.2, 0, FLOOR);
   base.addColorStop(0, '#6e6a78'); base.addColorStop(1, '#2e2a36');
@@ -1987,7 +2040,7 @@ function drawCannon(time) {
   ctx.fillStyle = '#c8963e'; ctx.fillRect(x + 0.075, py - 0.19, 0.065, 0.03);
   // the sign on a stake: how many balls
   const n = mode === 'run' && queue > 0 ? queue : S.balls, dim = mode === 'run' && queue === 0;
-  const side = x > W - 1.2 ? -1 : 1, sx = x + side * 0.66, label = '×' + n;
+  const sx = signX(x), label = '×' + n;
   const bw = 0.24 + label.length * 0.12, bh = 0.3, by = FLOOR - 0.78;
   ctx.fillStyle = '#6a4423'; ctx.fillRect(sx - 0.03, by + bh - 0.02, 0.06, FLOOR - by - bh + 0.02);
   ctx.fillStyle = '#4a2e16'; ctx.beginPath(); ctx.moveTo(sx - 0.03, FLOOR); ctx.lineTo(sx, FLOOR + 0.04); ctx.lineTo(sx + 0.03, FLOOR); ctx.fill();
@@ -2524,7 +2577,7 @@ function fire(dx, dy) {
   const l = Math.hypot(dx, dy);
   aimDir = [dx / l, dy / l];
   queue = S.balls; launchTimer = 0; balls = []; firstLand = null;
-  runTime = 0; realTime = 0; acc = 0; collected = 0; freezeNext = false; clearedThisTurn = false;
+  idleT = 0; runTime = 0; realTime = 0; acc = 0; collected = 0; freezeNext = false; clearedThisTurn = false;
   for (const rb of S.robots || []) rb.hops = 0;
   S.power ||= { rocket: 0, missile: 0 };
   rocketShot = S.power.rocket > 0; if (rocketShot) S.power.rocket--;
@@ -2615,6 +2668,7 @@ function tick(dt) {
           color: doubleShot ? '#ffd54a' : undefined });
         const nb = balls[balls.length - 1];
         if (special && side !== 1) {
+          nb.x = podX(S.launchX); pod.kick[special] = 1;   // specials come out of the side launcher
           if (special === 'rocket') { nb.spiral = 0; nb.rocket = true; nb.power = rocketPower(); nb.color = '#ff7a3d'; st('rockets'); Sound.play('rocket'); }
           else { nb.missile = true; nb.color = '#e8e8f0'; st('missiles'); Sound.play('rocket'); }
         }
@@ -2629,11 +2683,12 @@ function tick(dt) {
     for (let s = 0; s < steps && !o.dead && !o.done; s++) stepBall(o, h);
   }
   balls = balls.filter(o => !o.dead && !o.done);
+  idleT = queue === 0 && balls.length === 0 ? idleT + dt : 0;
   updateChainFx(dt);
   // robots get at least 3 hops each turn, even if the balls are already back
   // after a board clear, let the celebration play out (fireworks done, banner fading) before the next row arrives
   const celebrating = rockets.length > 0 || !!moonBoom || (banner && banner.clear && banner.t < banner.life - 0.6);
-  if (queue === 0 && balls.length === 0 && chainFx.length === 0 && !goldEgg && !beans.length && !celebrating && !pengBusy() && !(S.robots || []).some(rb => rb.hop || (rb.left > 0 && (rb.hops || 0) < 3))) endTurn();
+  if (queue === 0 && balls.length === 0 && chainFx.length === 0 && !goldEgg && !beans.length && !celebrating && !(pengBusy() && idleT < 1.5) && !(S.robots || []).some(rb => rb.hop || (rb.left > 0 && (rb.hops || 0) < 3))) endTurn();
 }
 
 function stepBall(o, h) {
