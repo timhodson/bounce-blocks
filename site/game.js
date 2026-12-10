@@ -56,7 +56,7 @@ const STAT_DEFS = [
   ['blocks', 'Blocks destroyed'], ['damage', 'Damage dealt'], ['bestShot', 'Most blocks in one shot'],
   ['clears', 'Board clears'], ['bombs', 'Bombs set off'], ['zaps', 'Lightning strikes'],
   ['portals', 'Portal trips'], ['robots', 'Robots built'], ['ufos', 'UFOs shot down'],
-  ['stolen', 'Balls stolen by UFOs'], ['chains', 'Chain reactions'], ['flamingos', 'Flamingos chased off'], ['eggs', 'Eggs cracked'], ['eaten', 'Balls eaten by flamingos'], ['rockets', 'Rocket balls fired'], ['missiles', 'Missiles fired'], ['beanstalks', 'Beanstalks grown'], ['leaves', 'Bean leaves cleared'], ['goldeggs', 'Golden eggs'], ['moons', 'Doom Orbs destroyed'], ['cats', 'Cats freed'], ['pats', 'Balls patted by cats'], ['caught', 'Balls caught by cats'], ['time', 'Time played'],
+  ['stolen', 'Balls stolen by UFOs'], ['chains', 'Chain reactions'], ['flamingos', 'Flamingos chased off'], ['eggs', 'Eggs cracked'], ['eaten', 'Balls eaten by flamingos'], ['rockets', 'Rocket balls fired'], ['missiles', 'Missiles fired'], ['beanstalks', 'Beanstalks grown'], ['leaves', 'Bean leaves cleared'], ['goldeggs', 'Golden eggs'], ['moons', 'Doom Orbs destroyed'], ['cats', 'Cats freed'], ['pats', 'Balls patted by cats'], ['caught', 'Balls caught by cats and penguins'], ['penguins', 'Penguin visits'], ['snowballs', 'Snowballs thrown'], ['bricks', 'Igloo bricks laid'], ['splashes', 'Snowsplashes'], ['time', 'Time played'],
 ];
 let shotBlocks = 0;
 function st(key, n = 1) { if (S && S.stats) S.stats[key] = (S.stats[key] || 0) + n; }
@@ -158,7 +158,8 @@ function spawnRow() {
     if (L > 2 && chance(0.15)) { b.shape = 'tri'; b.o = rnd(4); }
     else if (L > 3 && chance(0.07)) { b.bomb = L; b.bv = 2; }
     else if (L >= 15 && chance(0.04)) { b.robot = hp; }
-    else if (L >= 10 && !S.cat && !S.blocks.some(x => x.cat) && chance(0.012)) { b.cat = true; }
+    else if (L >= 10 && !S.cat && !S.peng && !S.blocks.some(x => x.cat || x.penguin) && chance(0.012)) { b.cat = true; }
+    else if (L >= 12 && !S.cat && !S.peng && !S.blocks.some(x => x.cat || x.penguin) && chance(0.01)) { b.penguin = true; }
     S.blocks.push(b);
   }
   // chain set: 3 blocks (4 from level 40) to destroy in a marked order for a chain reaction
@@ -166,7 +167,7 @@ function spawnRow() {
   const size = L >= 40 ? 4 : 3;
   if (L >= 12 && !S.chain && fresh.length >= size && chance(0.12)) {
     const pick = fresh.sort(() => Math.random() - 0.5).slice(0, size), id = S.nextId++;
-    pick.forEach((b, k) => { delete b.bomb; delete b.bv; delete b.robot; delete b.cat; delete b.seed; b.shape = 'sq'; delete b.o; b.chain = { id, n: k + 1 }; });
+    pick.forEach((b, k) => { delete b.bomb; delete b.bv; delete b.robot; delete b.cat; delete b.penguin; delete b.seed; b.shape = 'sq'; delete b.o; b.chain = { id, n: k + 1 }; });
     S.chain = { id, next: 1, size };
   }
   // always one +1 ball
@@ -339,6 +340,10 @@ const Sound = (() => {
     pounce: () => ready('pounce', 80) && (noise(0.2, { f: 800, f2: 2400, q: 1, vol: 0.12 }), tone(300, 0.12, { f2: 160, vol: 0.12, when: 0.18 })),
     pat: () => ready('pat', 50) && (tone(520, 0.05, { f2: 760, type: 'triangle', vol: 0.12 }), noise(0.03, { f: 2500, vol: 0.06 })),
     catland: () => noise(0.1, { f: 400, type: 'lowpass', vol: 0.2 }),
+    squawk: () => (tone(700, 0.09, { f2: 520, type: 'square', vol: 0.05 }), tone(760, 0.14, { f2: 480, type: 'square', vol: 0.05, when: 0.12, vib: 30 })),
+    throw: () => ready('throw', 60) && noise(0.18, { f: 600, f2: 2600, q: 1.5, vol: 0.1 }),
+    brick: () => ready('brick', 60) && (noise(0.08, { f: 900, type: 'lowpass', vol: 0.25 }), tone(240, 0.08, { f2: 180, type: 'triangle', vol: 0.1 })),
+    splash: () => (noise(0.7, { f: 4000, f2: 300, type: 'lowpass', vol: 0.45, attack: 0.005 }), notes([523, 659, 784, 1047], 0.07, { type: 'triangle', vol: 0.08, dur: 0.18 })),
     moon: () => { tone(70, 1.6, { f2: 45, type: 'sawtooth', vol: 0.12 }); noise(1.6, { f: 200, type: 'lowpass', vol: 0.25 }); },
     laser: () => (tone(1400, 0.45, { f2: 180, type: 'sawtooth', vol: 0.1 }), tone(700, 0.45, { f2: 90, type: 'square', vol: 0.06 })),
     goldegg: () => notes([784, 988, 1175, 1568, 1976], 0.08, { type: 'triangle', vol: 0.1, dur: 0.22 }),
@@ -506,6 +511,7 @@ function destroy(b) {
   st('blocks'); shotBlocks++; if (b.bomb) st('bombs');
   if (b.robot) spawnRobot(b);
   if (b.cat) spawnCat(b);
+  if (b.penguin) spawnPenguins(b);
   if (b.seed) dropSeed(b);
   if (b.leaf) { st('leaves'); burst(b.c + 0.5, b.r + 0.5, '#7be05a', 10); checkGoldenEgg(); }
   if (b.chain && S.chain && b.chain.id === S.chain.id) chainStep(b);
@@ -1032,7 +1038,7 @@ function startScene(kind) {
 const BEAN_TURNS = 4, LEAF_HP = 20, GROW_TIME = 1.6, MAX_STALKS = 3, POD_R = 0.24;
 let beans = [], wither = null, goldEgg = null;   // falling beans, withering stalks, falling egg: animation only
 function startBeanstalk() {
-  const row = S.blocks.filter(b => b.r === 0 && !b.chain && !b.bomb && !b.robot && !b.cat);
+  const row = S.blocks.filter(b => b.r === 0 && !b.chain && !b.bomb && !b.robot && !b.cat && !b.penguin);
   const b = row.length ? row[rnd(row.length)] : S.blocks.filter(x => !x.chain)[0];
   if (!b) return;
   b.seed = true; delete b.o; b.shape = 'sq';
@@ -1693,6 +1699,216 @@ function drawMoon(time) {
   ctx.restore();
 }
 
+// ---------- penguins ----------
+// A rare penguin block. Break it and three penguins flap down to the floor. For a few turns they
+// waddle after the balls coming back down. A caught ball is either thrown back up into play as a
+// snowball or packed into an ice brick for their igloo. Once the igloo is finished, a returning ball
+// that hits it sets off a snowsplash: 5 Double barrels, and the penguins start building again.
+const PENG_TURNS = 5, IGLOO_BRICKS = 6, IGLOO_R = 0.62, PENG_SCALE = 1.5;
+function spawnPenguins(b) {
+  st('penguins'); Sound.play('squawk');
+  const x0 = b.c + 0.5;
+  // the igloo goes on the roomier side of the floor, away from the launcher
+  const ix = S.launchX < W / 2 ? W - 1.1 - Math.random() * 1.2 : 1.1 + Math.random() * 1.2;
+  S.peng = { turns: PENG_TURNS, igloo: { x: ix, built: 0, wob: 0 }, birds: [-0.3, 0, 0.3].map((dx, i) => ({
+    x: Math.max(0.4, Math.min(W - 0.4, x0 + dx)), dir: dx < 0 ? -1 : 1, face: dx < 0 ? -1 : 1, vx: 0, step: i,
+    fall: { y: b.r + 0.5 - i * 0.15, vy: -2 - i }, carry: null, state: 'walk', t: 0, cool: 0.3 * i })) };
+  burst(x0, b.r + 0.5, '#e8f6ff', 16);
+  floatText(x0, b.r + 0.2, 'Squawk!', '#bfe6ff');
+}
+function iglooDone(p) { return p.igloo.built >= IGLOO_BRICKS; }
+// ball vs penguins, from stepBall: true if a penguin caught it
+function pengPlay(o) {
+  const p = S.peng; if (!p || p.leave || o.vy <= 0 || o.y < FLOOR - 1.1 || o.missile) return false;
+  for (const k of p.birds) {
+    if (k.fall || k.carry || k.cool > 0 || Math.abs(o.x - k.x) > 0.55) continue;
+    if (!chance(0.75)) { k.cool = 0.25; continue; }   // fumbled it
+    o.dead = true; k.dir = Math.sign(o.x - k.x) || k.dir;
+    // build while the igloo needs bricks (and no one else is already carrying the last one), else throw
+    const carrying = p.birds.filter(q => q.carry === 'brick').length;
+    k.carry = !iglooDone(p) && p.igloo.built + carrying < IGLOO_BRICKS && chance(0.65) ? 'brick' : 'snow';
+    k.state = k.carry === 'snow' ? 'wind' : 'walk'; k.t = 0;
+    Sound.play('pat'); st('caught');
+    return true;
+  }
+  return false;
+}
+function throwSnowball(k) {
+  const a = -Math.PI / 2 + (Math.random() - 0.5) * 1.5;
+  balls.push({ x: k.x, y: FLOOR - 0.6, vx: Math.cos(a) * SPEED, vy: Math.sin(a) * SPEED, power: 1, lives: 0,
+    clone: false, extra: true, inside: new Set(), color: '#e8f6ff', snow: true });
+  fixAngle(balls[balls.length - 1]);
+  Sound.play('throw'); st('snowballs');
+}
+// a returning ball hitting the finished igloo
+function iglooHit(o) {
+  const p = S.peng; if (!p || !iglooDone(p) || o.vy <= 0 || o.dead) return;
+  const ig = p.igloo, dx = o.x - ig.x, dy = o.y - FLOOR;
+  if (dy > 0 || Math.hypot(dx, dy) > IGLOO_R + R) return;
+  ig.built = 0; ig.wob = 0;
+  S.barrels = (S.barrels || 0) + 5; st('splashes');
+  for (let k = 0; k < 4; k++) burst(ig.x + (Math.random() - 0.5) * 0.8, FLOOR - 0.3 - Math.random() * 0.3, k % 2 ? '#ffffff' : '#9fdcff', 22);
+  flashes.push({ c: ig.x - 1, r: FLOOR - 1.2, w: 2, h: 1.2, color: '200,235,255', t: 0.4 });
+  shake = 0.25; Sound.play('splash');
+  banner = { t: 0, life: 2.2, title: 'SNOWSPLASH!', sub: '+5 Double barrels ⇈', hue: 200 };
+  for (const k of p.birds) if (!k.fall) { k.state = 'cheer'; k.t = 0; }
+  updateHud();
+}
+function pengBusy() { const p = S.peng; return !!p && p.birds.some(k => k.carry === 'snow'); }
+function updatePenguins(dt) {
+  const p = S.peng; if (!p) return;
+  if (p.igloo.wob > 0) p.igloo.wob -= dt;
+  for (const k of p.birds) {
+    k.t += dt; if (k.cool > 0) k.cool -= dt;
+    if (k.fall) {   // flapping down
+      const f = k.fall; f.vy += 14 * dt; f.vy = Math.min(f.vy, 7); f.y += f.vy * dt; k.flap = (k.flap || 0) + dt * 18;
+      if (f.y >= FLOOR) { k.fall = null; k.land = 0.25; Sound.play('catland'); burst(k.x, FLOOR - 0.05, '#e8f6ff', 6); }
+      continue;
+    }
+    if (k.land > 0) k.land -= dt;
+    k.face += Math.max(-dt * 8, Math.min(dt * 8, k.dir - k.face));
+    k.step += dt * (2 + Math.abs(k.vx) * 9);
+    const ease = want => { k.vx += (want - k.vx) * Math.min(1, dt * 7); };
+    if (p.leave) {   // belly-slide off the side
+      k.dir = k.x < W / 2 ? -1 : 1; k.slide = true; ease(k.dir * 3.2);
+      if (Math.abs(k.face - k.dir) < 0.3) k.x += k.vx * dt;
+      continue;
+    }
+    if (k.state === 'cheer') { ease(0); k.x += k.vx * dt; if (k.t > 1) { k.state = 'walk'; k.t = 0; } continue; }
+    if (k.state === 'wind') {   // wind up and throw the snowball
+      ease(0); k.x += k.vx * dt;
+      if (k.t > 0.4) { throwSnowball(k); k.carry = null; k.state = 'walk'; k.t = 0; k.cool = 0.3; }
+      continue;
+    }
+    let want;
+    if (k.carry === 'brick') {
+      // take it to the igloo and pack it on
+      const tx = p.igloo.x + (k.x < p.igloo.x ? -1 : 1) * (IGLOO_R + 0.1), dx = tx - k.x;
+      if (Math.abs(dx) > 0.08) { k.dir = Math.sign(dx); want = Math.sign(dx) * Math.min(1.6, Math.abs(dx) * 4); }
+      else {
+        want = 0; k.dir = Math.sign(p.igloo.x - k.x) || 1;
+        if (Math.abs(k.face - k.dir) < 0.3) {
+          k.carry = null; p.igloo.built = Math.min(IGLOO_BRICKS, p.igloo.built + 1); p.igloo.wob = 0.25; st('bricks');
+          Sound.play('brick'); burst(p.igloo.x, FLOOR - 0.3, '#e8f6ff', 6);
+          if (iglooDone(p)) { floatText(p.igloo.x, FLOOR - 1.1, 'Igloo built! Hit it!', '#bfe6ff'); Sound.play('squawk'); }
+          k.cool = 0.3;
+        }
+      }
+    } else {
+      // chase the nearest ball coming down; otherwise potter about
+      let tgt = null, bd = Infinity;
+      if (mode === 'run') for (const o of balls) if (o.vy > 0 && o.y > FLOOR - 5) {
+        const d = Math.abs(o.x - k.x) + (FLOOR - o.y) * 0.3;
+        // leave balls to a nearer penguin
+        if (d < bd && !p.birds.some(q => q !== k && !q.fall && !q.carry && Math.abs(o.x - q.x) < Math.abs(o.x - k.x))) { bd = d; tgt = o; }
+      }
+      if (tgt) { const dx = tgt.x - k.x; if (Math.abs(dx) > 0.15) k.dir = Math.sign(dx); want = Math.abs(dx) < 0.08 ? 0 : Math.sign(dx) * Math.min(2.4, Math.abs(dx) * 5); }
+      else {
+        if ((k.x < 0.5 && k.dir < 0) || (k.x > W - 0.5 && k.dir > 0)) k.dir = -k.dir;
+        if (chance(dt * 0.4)) k.dir = -k.dir;
+        want = k.dir * 0.35;
+      }
+    }
+    if (Math.abs(k.face - k.dir) > 0.6) want = 0;   // turn round before setting off
+    ease(want);
+    k.x = Math.max(0.35, Math.min(W - 0.35, k.x + k.vx * dt));
+  }
+  if (p.leave && p.birds.every(k => k.x < -1 || k.x > W + 1)) S.peng = null;
+}
+function penguinTurn() {
+  const p = S.peng; if (!p) return;
+  for (const k of p.birds) {
+    k.fall = null;
+    if (k.carry === 'brick' && !iglooDone(p)) p.igloo.built++;
+    k.carry = null; if (k.state === 'wind') k.state = 'walk';
+  }
+  if (p.leave) { S.peng = null; return; }
+  if (--p.turns <= 0) {
+    p.leave = true; floatText(W / 2, FLOOR - 1, 'Bye!', '#bfe6ff'); Sound.play('squawk');
+  }
+}
+function drawIgloo(p, time) {
+  const ig = p.igloo, x = ig.x, n = ig.built, done = iglooDone(p);
+  const wob = ig.wob > 0 ? Math.sin(ig.wob / 0.25 * Math.PI) * 0.04 : 0;
+  ctx.save(); ctx.translate(x, FLOOR); ctx.scale(1 + wob, 1 - wob);
+  // outline of the igloo still to build
+  ctx.setLineDash([0.06, 0.06]); ctx.strokeStyle = 'rgba(190,230,255,0.35)'; ctx.lineWidth = 0.025;
+  ctx.beginPath(); ctx.arc(0, 0, IGLOO_R, Math.PI, 0); ctx.stroke(); ctx.setLineDash([]);
+  // bricks: 3 in the bottom row, 2 in the middle, a cap on top
+  const rows = [[0, 0.36, 3], [0.36, 0.7, 2], [0.7, 1, 1]];
+  let i = 0;
+  for (const [a, b, cnt] of rows) for (let j = 0; j < cnt; j++, i++) {
+    if (i >= n) continue;
+    const y0 = -IGLOO_R * a, y1 = -IGLOO_R * b;
+    const w0 = Math.sqrt(Math.max(0, 1 - a * a)) * IGLOO_R, w1 = Math.sqrt(Math.max(0, 1 - b * b)) * IGLOO_R;
+    const u0 = j / cnt, u1 = (j + 1) / cnt;
+    ctx.beginPath();
+    ctx.moveTo(-w0 + 2 * w0 * u0, y0); ctx.lineTo(-w0 + 2 * w0 * u1, y0);
+    ctx.lineTo(-w1 + 2 * w1 * u1, y1); ctx.lineTo(-w1 + 2 * w1 * u0, y1); ctx.closePath();
+    const g = ctx.createLinearGradient(-IGLOO_R * 0.6, -IGLOO_R, IGLOO_R * 0.6, 0);
+    g.addColorStop(0, '#ffffff'); g.addColorStop(1, '#bfe2f7');
+    ctx.fillStyle = g; ctx.fill();
+    ctx.strokeStyle = '#8cc4e6'; ctx.lineWidth = 0.02; ctx.stroke();
+  }
+  if (done) {
+    // doorway, and a glow to show it can be hit
+    ctx.fillStyle = '#2a4b66'; ctx.beginPath(); ctx.ellipse(0, 0, 0.16, 0.24, 0, Math.PI, 0); ctx.fill();
+    const pu = 0.5 + 0.5 * Math.sin(time / 250);
+    ctx.strokeStyle = `rgba(150,220,255,${0.35 + 0.45 * pu})`; ctx.lineWidth = 0.05;
+    ctx.beginPath(); ctx.arc(0, 0, IGLOO_R + 0.06 + 0.03 * pu, Math.PI, 0); ctx.stroke();
+  }
+  ctx.restore();
+}
+function drawPenguin(k, time) {
+  let y = FLOOR, sq = 0, lift = 0, rot = 0;
+  if (k.fall) y = k.fall.y;
+  if (k.land > 0) sq = Math.sin(k.land / 0.25 * Math.PI) * 0.22;
+  if (k.state === 'cheer') lift = Math.abs(Math.sin(k.t * 9)) * 0.15;
+  const fs = Math.sign(k.face) || 1, fw = Math.max(0.3, Math.abs(k.face));
+  const moving = !k.fall && Math.abs(k.vx) > 0.05;
+  if (k.slide) rot = fs * 1.35;   // belly-slide
+  const sway = moving && !k.slide ? Math.sin(k.step * 4) * 0.12 : 0;
+  ctx.save(); ctx.translate(k.x, y - lift); ctx.rotate(rot + sway * 0.6);
+  ctx.scale(PENG_SCALE * fs * fw * (1 + sq * 0.5), PENG_SCALE * (1 - sq));
+  ctx.translate(0, k.slide ? -0.12 : 0);
+  // feet
+  ctx.fillStyle = '#ff9a2e';
+  const st2 = moving ? Math.sin(k.step * 4) * 0.03 : 0;
+  ctx.beginPath(); ctx.ellipse(-0.06, -0.015 + st2, 0.06, 0.025, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(0.07, -0.015 - st2, 0.06, 0.025, 0, 0, Math.PI * 2); ctx.fill();
+  // body
+  const bg = ctx.createLinearGradient(-0.15, -0.45, 0.15, 0);
+  bg.addColorStop(0, '#3a4256'); bg.addColorStop(1, '#151a26');
+  ctx.fillStyle = bg; ctx.beginPath(); ctx.ellipse(0, -0.2, 0.15, 0.2, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(0.01, -0.39, 0.1, 0, Math.PI * 2); ctx.fill();
+  // belly and face
+  ctx.fillStyle = '#f4f8ff';
+  ctx.beginPath(); ctx.ellipse(0.04, -0.18, 0.1, 0.16, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(0.05, -0.38, 0.055, 0.05, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#151a26'; ctx.beginPath(); ctx.arc(0.065, -0.4, 0.016, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#ff9a2e'; ctx.beginPath(); ctx.moveTo(0.09, -0.385); ctx.lineTo(0.16, -0.37); ctx.lineTo(0.09, -0.355); ctx.closePath(); ctx.fill();
+  // flipper: flaps when falling or cheering, swings back to throw
+  let fa = 0.25 + (moving ? Math.sin(k.step * 4) * 0.15 : 0);
+  if (k.fall) fa = 0.6 + Math.sin(k.flap || 0) * 0.7;
+  if (k.state === 'cheer') fa = 1.2 + Math.sin(k.t * 18) * 0.4;
+  if (k.state === 'wind') fa = k.t < 0.35 ? -1.2 * (k.t / 0.35) : 1.6;
+  ctx.save(); ctx.translate(-0.06, -0.3); ctx.rotate(fa);
+  ctx.fillStyle = '#232a3a'; ctx.beginPath(); ctx.ellipse(0, 0.09, 0.035, 0.1, 0, 0, Math.PI * 2); ctx.fill();
+  if (k.carry === 'snow') { ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(0, 0.2, 0.07, 0, Math.PI * 2); ctx.fill(); }
+  ctx.restore();
+  // a brick carried in front
+  if (k.carry === 'brick') {
+    ctx.fillStyle = '#ffffff'; ctx.strokeStyle = '#8cc4e6'; ctx.lineWidth = 0.015;
+    roundRect(0.08, -0.26, 0.14, 0.09, 0.02); ctx.fill(); ctx.stroke();
+  }
+  ctx.restore();
+}
+function drawPenguins(time) {
+  const p = S.peng; if (!p) return;
+  if (!p.leave) drawIgloo(p, time);
+  for (const k of p.birds) drawPenguin(k, time);
+}
+
 // ---------- the cat ----------
 // A rare cat block. Break it and a cat drops out, twists upright in mid-air and lands on its feet.
 // For a few turns it prowls the floor and plays with the balls coming back down: some it pats back
@@ -2194,6 +2410,7 @@ function endTurn() {
   });
   if (S.ufo && !S.ufo.leaving && --S.ufo.turns <= 0) S.ufo.leaving = true;
   catTurn();
+  penguinTurn();
   if (!S.fever && !S.scene) maybeSpawnUfo();   // one hazard at a time
   beanTurn();
   moonTurn();
@@ -2256,7 +2473,7 @@ function tick(dt) {
   // robots get at least 3 hops each turn, even if the balls are already back
   // after a board clear, let the celebration play out (fireworks done, banner fading) before the next row arrives
   const celebrating = rockets.length > 0 || !!moonBoom || (banner && banner.clear && banner.t < banner.life - 0.6);
-  if (queue === 0 && balls.length === 0 && chainFx.length === 0 && !goldEgg && !beans.length && !celebrating && !(S.robots || []).some(rb => rb.hop || (rb.left > 0 && (rb.hops || 0) < 3))) endTurn();
+  if (queue === 0 && balls.length === 0 && chainFx.length === 0 && !goldEgg && !beans.length && !celebrating && !pengBusy() && !(S.robots || []).some(rb => rb.hop || (rb.left > 0 && (rb.hops || 0) < 3))) endTurn();
 }
 
 function stepBall(o, h) {
@@ -2288,6 +2505,7 @@ function stepBall(o, h) {
   eggCollide(o);
   if (S.scene) podHit(o);
   if (S.cat && catPlay(o)) return;
+  if (S.peng) { iglooHit(o); if (pengPlay(o)) return; }
   if (o.y >= FLOOR - R && o.vy > 0) {
     if (o.lives > 0) { Sound.play('bounce'); o.lives--; o.y = FLOOR - R; o.vy = -Math.abs(o.vy); burst(o.x, FLOOR, '#5fd4ff', 10); flashes.push({ c: o.x - 0.5, r: FLOOR - 0.12, w: 1, h: 0.12, color: '95,212,255', t: 0.3 }); }
     else { Sound.play('land'); o.done = true; if (!o.clone && !o.extra && firstLand == null) firstLand = o.x; return; }
@@ -2353,7 +2571,7 @@ function burst(x, y, color, n) {
   if (document.getElementById('status')) return;
   const old = document.getElementById('dblBtn'); if (old) old.remove();   // button from older pages
   const st = document.createElement('style');
-  st.textContent = "  #status { width:100%; max-width:var(--w,480px); display:flex; align-items:center; gap:6px; padding:0 12px 6px; min-height:34px; overflow:hidden; }\n  #chips { display:flex; gap:6px; overflow:hidden; }\n  .chip { display:flex; align-items:center; gap:5px; padding:3px 9px 3px 6px; border-radius:10px; font-size:12px; line-height:1;\n    background:#1d1636; border:1px solid #3a2f5c; color:var(--muted); white-space:nowrap; flex:0 0 auto; }\n  .chip b { font-family:'Russo One', sans-serif; font-weight:400; font-size:14px; color:var(--text); }\n  .chip small { font-size:10px; text-transform:uppercase; letter-spacing:.04em; }\n  .chip .ci { font-size:15px; }\n  #dblBtn { font-weight:400; }\n  #dblBtn.empty { opacity:.4; }\n  #dblBtn.ready { border-color:#ffd54a; color:#ffd54a; box-shadow:0 0 0 1px rgba(255,213,74,.25); }\n  #dblBtn.armed { background:#ffd54a; border-color:#ffd54a; color:#1a1300; }\n  #dblBtn.armed b { color:#1a1300; }\n  .chip.ufo { border-color:#7fdc5c; color:#9dff7a; }\n  .chip.fever { border-color:#ff7eb6; color:#ff9fc9; }\n  .chip.chain { border-color:#b47cff; color:#d6a8ff; }\n  .chip.cat { border-color:#ffc078; color:#ffd3a3; }\n  .chip.bean { border-color:#5fcf4f; color:#9cf07a; }\n  .chip.moon { border-color:#ff5a4a; color:#ff9a8a; }\n  .chip.rocket { border-color:#ff7a3d; color:#ffab7a; }\n  .chip.missile { border-color:#ff5a6e; color:#ff9aa6; }\n  .chip.steer { border-color:#5ff0e0; color:#9ff7ee; }\n";
+  st.textContent = "  #status { width:100%; max-width:var(--w,480px); display:flex; align-items:center; gap:6px; padding:0 12px 6px; min-height:34px; overflow:hidden; }\n  #chips { display:flex; gap:6px; overflow:hidden; }\n  .chip { display:flex; align-items:center; gap:5px; padding:3px 9px 3px 6px; border-radius:10px; font-size:12px; line-height:1;\n    background:#1d1636; border:1px solid #3a2f5c; color:var(--muted); white-space:nowrap; flex:0 0 auto; }\n  .chip b { font-family:'Russo One', sans-serif; font-weight:400; font-size:14px; color:var(--text); }\n  .chip small { font-size:10px; text-transform:uppercase; letter-spacing:.04em; }\n  .chip .ci { font-size:15px; }\n  #dblBtn { font-weight:400; }\n  #dblBtn.empty { opacity:.4; }\n  #dblBtn.ready { border-color:#ffd54a; color:#ffd54a; box-shadow:0 0 0 1px rgba(255,213,74,.25); }\n  #dblBtn.armed { background:#ffd54a; border-color:#ffd54a; color:#1a1300; }\n  #dblBtn.armed b { color:#1a1300; }\n  .chip.ufo { border-color:#7fdc5c; color:#9dff7a; }\n  .chip.fever { border-color:#ff7eb6; color:#ff9fc9; }\n  .chip.chain { border-color:#b47cff; color:#d6a8ff; }\n  .chip.cat { border-color:#ffc078; color:#ffd3a3; }\n  .chip.peng { border-color:#8fd3ff; color:#bfe6ff; }\n  .chip.bean { border-color:#5fcf4f; color:#9cf07a; }\n  .chip.moon { border-color:#ff5a4a; color:#ff9a8a; }\n  .chip.rocket { border-color:#ff7a3d; color:#ffab7a; }\n  .chip.missile { border-color:#ff5a6e; color:#ff9aa6; }\n  .chip.steer { border-color:#5ff0e0; color:#9ff7ee; }\n";
   document.head.appendChild(st);
   document.getElementById('hud').insertAdjacentHTML('afterend', '<div id="status">\n    <button id="dblBtn" class="chip" aria-label="Double barrel: tap to arm"><span class="ci">⇈</span><span><b id="dblN">0</b> <small>Double barrel</small></span></button>\n    <span id="chips"></span>\n  </div>');
 })();
@@ -2413,9 +2631,9 @@ function drawBlock(b, time) {
   ctx.beginPath(); ctx.moveTo(p[0][0], p[0][1]); for (let i = 1; i < p.length; i++) ctx.lineTo(p[i][0], p[i][1]); ctx.closePath();
   const sq = b.squash > 0 ? Math.sin(b.squash / 0.25 * Math.PI) * 0.12 : 0;
   if (sq) { ctx.save(); ctx.translate(0, (b.r + 1) * sq); ctx.scale(1, 1 - sq); }
-  if (b.bomb || b.robot || b.cat) {
-    ctx.fillStyle = b.bomb ? '#3a2410' : b.cat ? '#3a2a1c' : '#26344a'; ctx.fill();
-    ctx.lineWidth = 0.05; ctx.strokeStyle = b.bomb ? '#ffb347' : b.cat ? '#ffc078' : '#8fd3ff'; ctx.stroke();
+  if (b.bomb || b.robot || b.cat || b.penguin) {
+    ctx.fillStyle = b.bomb ? '#3a2410' : b.cat ? '#3a2a1c' : b.penguin ? '#16324a' : '#26344a'; ctx.fill();
+    ctx.lineWidth = 0.05; ctx.strokeStyle = b.bomb ? '#ffb347' : b.cat ? '#ffc078' : b.penguin ? '#cfeeff' : '#8fd3ff'; ctx.stroke();
   } else if (b.leaf) drawLeafBlock(b);
   else drawBlockBody(b, p);
   if (sq) ctx.restore();
@@ -2428,6 +2646,9 @@ function drawBlock(b, time) {
     ty = b.r + 0.68;
   } else if (b.cat) {
     text('🐱', b.c + 0.5, b.r + 0.3, 0.26, 'SIZE ' + EMOJI);
+    ty = b.r + 0.68;
+  } else if (b.penguin) {
+    text('🐧', b.c + 0.5, b.r + 0.3, 0.26, 'SIZE ' + EMOJI);
     ty = b.r + 0.68;
   } else if (b.seed) {
     const glow = 0.5 + 0.5 * Math.sin(time / 250);
@@ -2487,6 +2708,7 @@ function draw(time) {
   for (const w of winks) drawWink(w);
   for (const rb of S.robots || []) drawRobot(rb, time);
   drawCat(time);
+  drawPenguins(time);
   drawLedges(time);
   if (S.fever) for (const e of S.eggs || []) drawEgg(e, time);
   for (const f of S.flamingos || []) drawFlamingo(f, time);
@@ -2966,6 +3188,7 @@ function updateStatus() {
   if (S.fever) chips.push(['fever', '🦩', S.fever.turns, S.fever.turns === 1 ? 'turn' : 'turns']);
   if (S.ufo && !S.ufo.leaving) chips.push(['ufo', '🛸', S.ufo.turns, S.ufo.turns === 1 ? 'turn' : 'turns']);
   if (S.cat && !S.cat.leave) chips.push(['cat', '🐱', S.cat.turns, S.cat.turns === 1 ? 'turn' : 'turns']);
+  if (S.peng && !S.peng.leave) chips.push(['peng', '🐧', S.peng.turns, S.peng.turns === 1 ? 'turn' : 'turns']);
   if (S.chain) chips.push(['chain', '⛓', `${S.chain.next - 1}/${S.chain.size}`, 'chain']);
   const pw = S.power || {}, live = mode === 'run';
   if (pw.rocket || (live && rocketShot)) chips.push(['rocket', '🚀', pw.rocket, (pw.rocket === 1 ? 'shot' : 'shots') + ' left']);
@@ -3007,7 +3230,7 @@ const HELP_ICONS = {
   portal: helpItem('portalIn'), hole: helpItem('hole'),
   // lightning takes turns showing a row, a column and both
   zap: { ...helpItem('zapH'), tick: (w, t) => { w.items[0].kind = ['zapH', 'zapV', 'zapX'][Math.floor(t / 1500) % 3]; } },
-  robot: helpBlock({ robot: 20 }), cat: helpBlock({ cat: true }), bomb: helpBlock({ bomb: 20, bv: 2 }), bean: helpBlock({ seed: true }),
+  robot: helpBlock({ robot: 20 }), cat: helpBlock({ cat: true }), penguin: helpBlock({ penguin: true }), bomb: helpBlock({ bomb: 20, bv: 2 }), bean: helpBlock({ seed: true }),
   chain: { view: 1, setup: () => ({ blocks: [{ id: 7, c: 0, r: 0, hp: 20, shape: 'sq', chain: { id: 9, n: 1 } }], chain: { id: 9, next: 1, size: 3 } }) },
   orb: { view: 3.2, setup: () => ({ scene: { kind: 'moon', c0: 0.1, r0: 0.1, side: 1, slot: -Math.PI / 2, seed: 4242 } }) },
   ufo: { view: 1.6, setup: () => ({ ufo: { x: 0.8, y: 0.55, turns: 0, t: 0 } }) },
@@ -3092,6 +3315,7 @@ function frame(t) {
     if (S.ufo && S.ufo.gulp > 0) S.ufo.gulp -= dt;
     updateFlamingos(dt);
     updateCat(dt);
+    updatePenguins(dt);
     updateBean(dt);
     updateMoon(dt);
     for (const it of S.items) if (it.born != null && it.born < 1) it.born = Math.min(1, it.born + dt * 3);
@@ -3112,6 +3336,7 @@ function frame(t) {
 if (!load()) newGame();
 // testing: add ?fever, ?beanstalk or ?moon to the address to start that scene straight away
 if (/[?&]fever\b/.test(location.search) && !S.fever && mode === 'aim') { rebuildMap(); startScene('fever'); save(); }
+if (/[?&]penguins\b/.test(location.search) && !S.peng && mode === 'aim') { spawnPenguins({ c: 3, r: 2 }); save(); }
 if (/[?&]moon\b/.test(location.search) && !S.scene && mode === 'aim') { rebuildMap(); startScene('moon'); save(); }
 if (/[?&]beanstalk\b/.test(location.search) && !S.scene && mode === 'aim') { rebuildMap(); startScene('beanstalk'); save(); }
 rebuildMap();
