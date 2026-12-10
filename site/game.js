@@ -1983,9 +1983,28 @@ function drawPod(time, dt) {
   ctx.save(); ctx.translate(0, (1 - pod.up) * 0.6); ctx.globalAlpha *= pod.up;
   ctx.translate(x, FLOOR); ctx.scale(POD_S, POD_S); ctx.translate(-x, -FLOOR);
   const py = FLOOR - 0.3;
-  // tripod
-  ctx.strokeStyle = '#4a4655'; ctx.lineWidth = 0.04; ctx.lineCap = 'round';
-  ctx.beginPath(); ctx.moveTo(x - 0.15, FLOOR); ctx.lineTo(x, py); ctx.lineTo(x + 0.15, FLOOR); ctx.moveTo(x, py); ctx.lineTo(x, FLOOR); ctx.stroke();
+  // an A-frame of riveted girders on two spoked wheels, to match the cannon
+  const A = [[x - 0.17, FLOOR - 0.07], [x, py], [x + 0.17, FLOOR - 0.07]], mb = [x, FLOOR - 0.07];
+  const lft = [x - 0.085, (py + FLOOR - 0.07) / 2], rgt = [x + 0.085, (py + FLOOR - 0.07) / 2];
+  const beam = (a, b, w) => {
+    ctx.lineWidth = w; ctx.strokeStyle = '#2c2934'; ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
+    ctx.lineWidth = w * 0.45; ctx.strokeStyle = '#7a7686'; ctx.beginPath(); ctx.moveTo(a[0], a[1] - w * 0.18); ctx.lineTo(b[0], b[1] - w * 0.18); ctx.stroke();
+  };
+  ctx.lineCap = 'round';
+  ctx.fillStyle = 'rgba(30,26,38,0.85)'; ctx.beginPath(); A.forEach((q, i) => i ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1])); ctx.closePath(); ctx.fill();
+  beam(mb, lft, 0.02); beam(mb, rgt, 0.02); beam(lft, rgt, 0.02);
+  beam(A[0], A[1], 0.034); beam(A[1], A[2], 0.034); beam(A[2], A[0], 0.034);
+  ctx.fillStyle = '#c8963e';
+  for (const q of [A[0], A[2], mb, lft, rgt]) { ctx.beginPath(); ctx.arc(q[0], q[1], 0.014, 0, Math.PI * 2); ctx.fill(); }
+  for (const wx of [-0.12, 0.12]) {
+    ctx.save(); ctx.translate(x + wx, FLOOR - 0.045); ctx.rotate(cannon.roll * 1.3);
+    ctx.strokeStyle = '#25222c'; ctx.lineWidth = 0.02; ctx.beginPath(); ctx.arc(0, 0, 0.035, 0, Math.PI * 2); ctx.stroke();
+    ctx.strokeStyle = '#5a5664'; ctx.lineWidth = 0.009; ctx.beginPath();
+    for (let k = 0; k < 6; k++) { const t = k * Math.PI / 3; ctx.moveTo(0, 0); ctx.lineTo(Math.cos(t) * 0.032, Math.sin(t) * 0.032); }
+    ctx.stroke();
+    ctx.fillStyle = '#c8963e'; ctx.beginPath(); ctx.arc(0, 0, 0.013, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+  }
   // twin tubes, aimed with the cannon
   ctx.save(); ctx.translate(x, py); ctx.rotate(a);
   const tube = (off, kind, on, band) => {
