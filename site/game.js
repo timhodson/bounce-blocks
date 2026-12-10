@@ -2026,23 +2026,34 @@ function drawCannon(time) {
     g.addColorStop(0, `rgba(235,232,245,${0.6 * (1 - f)})`); g.addColorStop(1, 'rgba(235,232,245,0)');
     ctx.fillStyle = g; ctx.beginPath(); ctx.arc(sx, sy, r, 0, Math.PI * 2); ctx.fill();
   }
-  // barrel, kicked back along its length on each shot
+  // barrel, kicked back along its length on each shot; a second one slides out beside it for a Double barrel
+  const twinOn = armed || (mode === 'run' && doubleShot && queue > 0);
+  c.twin = (c.twin || 0) + ((twinOn ? 1 : 0) - (c.twin || 0)) * Math.min(1, dt * 10);
+  const offs = c.twin > 0.02 ? [-0.105 * c.twin, 0.105 * c.twin] : [0];
   ctx.save(); ctx.translate(x - ca * c.kick * 0.07, py - sa * c.kick * 0.07); ctx.rotate(a);
-  const bg = ctx.createLinearGradient(0, -0.1, 0, 0.1);
-  bg.addColorStop(0, '#f6d48a'); bg.addColorStop(0.45, '#c8963e'); bg.addColorStop(1, '#6a4818');
-  ctx.fillStyle = bg;
-  ctx.beginPath(); ctx.moveTo(0, -0.11); ctx.lineTo(CAN_LEN, -0.085); ctx.lineTo(CAN_LEN, 0.085); ctx.lineTo(0, 0.11); ctx.closePath(); ctx.fill();
-  const ig = ctx.createLinearGradient(0, -0.12, 0, 0.12);
-  ig.addColorStop(0, '#8d8898'); ig.addColorStop(0.5, '#4a4655'); ig.addColorStop(1, '#25222e');
-  ctx.fillStyle = ig;
-  for (const bx of [0.2, 0.34]) ctx.fillRect(bx, -0.105, 0.035, 0.21);
-  roundRect(CAN_LEN - 0.05, -0.115, 0.09, 0.23, 0.03); ctx.fill();   // muzzle ring
-  ctx.fillStyle = '#1a1620'; ctx.beginPath(); ctx.ellipse(CAN_LEN + 0.04, 0, 0.02, 0.07, 0, 0, Math.PI * 2); ctx.fill();
+  for (const off of offs) {
+    ctx.save(); ctx.translate(0, off);
+    const bg = ctx.createLinearGradient(0, -0.1, 0, 0.1);
+    bg.addColorStop(0, '#f6d48a'); bg.addColorStop(0.45, '#c8963e'); bg.addColorStop(1, '#6a4818');
+    ctx.fillStyle = bg;
+    ctx.beginPath(); ctx.moveTo(0, -0.11); ctx.lineTo(CAN_LEN, -0.085); ctx.lineTo(CAN_LEN, 0.085); ctx.lineTo(0, 0.11); ctx.closePath(); ctx.fill();
+    const ig = ctx.createLinearGradient(0, -0.12, 0, 0.12);
+    ig.addColorStop(0, '#8d8898'); ig.addColorStop(0.5, '#4a4655'); ig.addColorStop(1, '#25222e');
+    ctx.fillStyle = ig;
+    for (const bx of [0.2, 0.34]) ctx.fillRect(bx, -0.105, 0.035, 0.21);
+    roundRect(CAN_LEN - 0.05, -0.115, 0.09, 0.23, 0.03); ctx.fill();   // muzzle ring
+    ctx.fillStyle = '#1a1620'; ctx.beginPath(); ctx.ellipse(CAN_LEN + 0.04, 0, 0.02, 0.07, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+  }
+  if (c.twin > 0.02) {   // a brass yoke clamping the two barrels together
+    ctx.fillStyle = '#c8963e'; ctx.fillRect(0.08, -0.105 * c.twin - 0.06, 0.06, 0.21 * c.twin + 0.12);
+  }
   ctx.restore();
-  // a ball loaded in the muzzle, ready to go
+  // a ball loaded in each muzzle, ready to go (gold for a Double barrel)
   if (mode !== 'run' || queue > 0) {
-    const mx = x + ca * (CAN_LEN + 0.02 - c.kick * 0.07), my = py + sa * (CAN_LEN + 0.02 - c.kick * 0.07);
-    ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(mx, my, R * 0.85, 0, Math.PI * 2); ctx.fill();
+    const d = CAN_LEN + 0.02 - c.kick * 0.07;
+    ctx.fillStyle = c.twin > 0.5 ? '#ffd54a' : '#fff';
+    for (const off of offs) { ctx.beginPath(); ctx.arc(x + ca * d - sa * off, py + sa * d + ca * off, R * 0.85, 0, Math.PI * 2); ctx.fill(); }
   }
   drawPod(time, dt);
   // carriage: iron base with two cog wheels
@@ -2072,22 +2083,36 @@ function drawCannon(time) {
   // steam valve pipe
   ctx.fillStyle = '#6e6a78'; ctx.fillRect(x + 0.09, py - 0.17, 0.035, 0.1);
   ctx.fillStyle = '#c8963e'; ctx.fillRect(x + 0.075, py - 0.19, 0.065, 0.03);
-  // the sign on a stake: how many balls
+  // the sign on a stake: how many balls. Above it, while you have any, a board for Double barrels:
+  // tap either board to arm one (see the pointer handlers).
   const n = mode === 'run' && queue > 0 ? queue : S.balls, dim = mode === 'run' && queue === 0;
   const sx = signX(x), label = '×' + n;
   const bw = 0.24 + label.length * 0.12, bh = 0.3, by = FLOOR - 0.78;
-  ctx.fillStyle = '#6a4423'; ctx.fillRect(sx - 0.03, by + bh - 0.02, 0.06, FLOOR - by - bh + 0.02);
+  const nb = S.barrels || 0, showDbl = nb > 0 || twinOn, dl = '⇈' + nb, dw = 0.24 + dl.length * 0.12, dy = by - 0.36;
+  const top = showDbl ? dy : by;
+  ctx.fillStyle = '#6a4423'; ctx.fillRect(sx - 0.03, top + 0.1, 0.06, FLOOR - top - 0.1);
   ctx.fillStyle = '#4a2e16'; ctx.beginPath(); ctx.moveTo(sx - 0.03, FLOOR); ctx.lineTo(sx, FLOOR + 0.04); ctx.lineTo(sx + 0.03, FLOOR); ctx.fill();
-  const wg = ctx.createLinearGradient(0, by, 0, by + bh);
-  wg.addColorStop(0, '#d9a066'); wg.addColorStop(1, '#9a6334');
-  ctx.fillStyle = wg; roundRect(sx - bw / 2, by, bw, bh, 0.04); ctx.fill();
-  ctx.strokeStyle = 'rgba(80,45,15,0.6)'; ctx.lineWidth = 0.015;
-  ctx.beginPath(); ctx.moveTo(sx - bw / 2 + 0.03, by + bh / 2); ctx.lineTo(sx + bw / 2 - 0.03, by + bh / 2); ctx.stroke();
-  ctx.strokeStyle = '#5e3a18'; ctx.lineWidth = 0.025; roundRect(sx - bw / 2, by, bw, bh, 0.04); ctx.stroke();
-  ctx.fillStyle = '#3a3640';
-  for (const nx of [-1, 1]) { ctx.beginPath(); ctx.arc(sx + nx * (bw / 2 - 0.05), by + 0.05, 0.015, 0, Math.PI * 2); ctx.fill(); }
-  text(label, sx + 0.01, by + bh / 2 + 0.015, 0.22, NUM, 'rgba(60,30,8,0.5)');
-  text(label, sx, by + bh / 2, 0.22, NUM, dim ? '#e8d3b8' : '#fff8ec');
+  const board = (cx, y0, w, lbl, gold, txt) => {
+    const wg = ctx.createLinearGradient(0, y0, 0, y0 + bh);
+    if (gold) { wg.addColorStop(0, '#ffe58a'); wg.addColorStop(1, '#d9a520'); } else { wg.addColorStop(0, '#d9a066'); wg.addColorStop(1, '#9a6334'); }
+    ctx.fillStyle = wg; roundRect(cx - w / 2, y0, w, bh, 0.04); ctx.fill();
+    ctx.strokeStyle = gold ? 'rgba(120,80,0,0.45)' : 'rgba(80,45,15,0.6)'; ctx.lineWidth = 0.015;
+    ctx.beginPath(); ctx.moveTo(cx - w / 2 + 0.03, y0 + bh / 2); ctx.lineTo(cx + w / 2 - 0.03, y0 + bh / 2); ctx.stroke();
+    ctx.strokeStyle = gold ? '#8a6200' : '#5e3a18'; ctx.lineWidth = 0.025; roundRect(cx - w / 2, y0, w, bh, 0.04); ctx.stroke();
+    ctx.fillStyle = '#3a3640';
+    for (const nx of [-1, 1]) { ctx.beginPath(); ctx.arc(cx + nx * (w / 2 - 0.05), y0 + 0.05, 0.015, 0, Math.PI * 2); ctx.fill(); }
+    text(lbl, cx + 0.01, y0 + bh / 2 + 0.015, 0.22, NUM, gold ? 'rgba(255,255,255,0.35)' : 'rgba(60,30,8,0.5)');
+    text(lbl, cx, y0 + bh / 2, 0.22, NUM, txt);
+  };
+  if (showDbl) {
+    if (twinOn) {   // armed: the board glows
+      const pu = 0.5 + 0.5 * Math.sin(time / 200);
+      ctx.fillStyle = `rgba(255,213,74,${0.18 + 0.2 * pu})`; roundRect(sx - dw / 2 - 0.06, dy - 0.06, dw + 0.12, bh + 0.12, 0.08); ctx.fill();
+    }
+    board(sx, dy, dw, dl, twinOn, twinOn ? '#3a2600' : '#ffd54a');
+  }
+  board(sx, by, bw, label, false, dim ? '#e8d3b8' : '#fff8ec');
+  c.hit = { x0: sx - Math.max(bw, showDbl ? dw : 0) / 2 - 0.08, x1: sx + Math.max(bw, showDbl ? dw : 0) / 2 + 0.08, y0: top - 0.08, y1: by + bh + 0.08 };
 }
 
 // ---------- the cat ----------
@@ -3345,17 +3370,22 @@ function steerTo() {
   if (!steering || !aim || !aim.valid || queue <= 0) return;
   const l = Math.hypot(aim.dx, aim.dy); aimDir = [aim.dx / l, aim.dy / l];
 }
+let aimDown = null;
 cv.addEventListener('pointerdown', e => {
   if (paused) return;
   if (mode === 'run' && steerShot && queue > 0) { steering = true; cv.setPointerCapture(e.pointerId); setAim(e); steerTo(); return; }
   if (mode !== 'aim') return;
   cv.setPointerCapture(e.pointerId); setAim(e);
+  aimDown = toGame(e);
 });
 cv.addEventListener('pointermove', e => { if (aim) { setAim(e); steerTo(); } });
 cv.addEventListener('pointerup', e => {
   if (!aim) return;
   if (steering) { steering = false; aim = null; return; }
   const a = aim; aim = null;
+  // a tap (not a drag) on the ball-count signs arms or disarms a Double barrel instead of firing
+  const [ux, uy] = toGame(e), h = cannon.hit, dn = aimDown; aimDown = null;
+  if (mode === 'aim' && h && dn && Math.hypot(ux - dn[0], uy - dn[1]) < 0.25 && ux > h.x0 && ux < h.x1 && uy > h.y0 && uy < h.y1) { toggleDouble(); return; }
   if (mode === 'aim' && a.valid) fire(a.dx, a.dy);
 });
 cv.addEventListener('pointercancel', () => { aim = null; steering = false; });
@@ -3413,7 +3443,8 @@ $('overUndoBtn').onclick = undo;
 $('undoBtn').onclick = undo;
 $('fastBtn').onclick = () => { fast = !fast; updateHud(); };
 $('recallBtn').onclick = recall;
-$('dblBtn').onclick = () => { if (mode === 'aim' && S.barrels > 0) { armed = !armed; if (armed) Sound.play('arm'); updateHud(); } };
+function toggleDouble() { if (mode === 'aim' && S.barrels > 0) { armed = !armed; if (armed) Sound.play('arm'); updateHud(); } }
+$('dblBtn').onclick = toggleDouble;
 function soundLabel() { $('soundBtn').textContent = Sound.on ? '🔊 Sound: on' : '🔇 Sound: off'; }
 $('soundBtn').onclick = () => { Sound.toggle(); soundLabel(); };
 soundLabel();
