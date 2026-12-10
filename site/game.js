@@ -3049,8 +3049,23 @@ function draw(time) {
   }
   if ((mode === 'aim' || (steering && queue > 0)) && aim && aim.valid) {
     const pts = tracePath(aim.dx, aim.dy);
+    // The path is worked out from where the balls really start (just above the floor). Drawn, it
+    // starts at the cannon's muzzle: dots inside the barrel are left out, and the first stretch is
+    // eased across from the muzzle onto the true line.
+    const l = Math.hypot(aim.dx, aim.dy), ux = aim.dx / l, uy = aim.dy / l;
+    const sx0 = S.launchX, sy0 = FLOOR - R, cx0 = cannon.x ?? S.launchX;
+    const mx = cx0 + ux * (CAN_LEN + 0.14), my = FLOOR - CAN_PIV + uy * (CAN_LEN + 0.14);
+    const dm = (mx - sx0) * ux + (my - sy0) * uy, ox = mx - (sx0 + ux * dm), oy = my - (sy0 + uy * dm);
     ctx.fillStyle = 'rgba(255,255,255,0.85)';
-    for (const p of pts) { ctx.globalAlpha = 0.15 + 0.85 * p[2]; ctx.beginPath(); ctx.arc(p[0], p[1], 0.05, 0, Math.PI * 2); ctx.fill(); }
+    for (const p of pts) {
+      let x = p[0], y = p[1];
+      const along = (x - sx0) * ux + (y - sy0) * uy, off = Math.abs((x - sx0) * uy - (y - sy0) * ux);
+      if (off < 1e-3) {   // still on the first straight line
+        if (along < dm) continue;
+        const f = Math.max(0, 1 - (along - dm) / 1.2); x += ox * f; y += oy * f;
+      }
+      ctx.globalAlpha = 0.15 + 0.85 * p[2]; ctx.beginPath(); ctx.arc(x, y, 0.05, 0, Math.PI * 2); ctx.fill();
+    }
     ctx.globalAlpha = 1;
   }
   for (const a of abducted) {
