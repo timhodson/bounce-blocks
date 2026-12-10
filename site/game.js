@@ -1932,12 +1932,24 @@ function drawPenguins(time) {
 // While you hold rockets or missiles (or they are in this shot), a twin-tube launcher stands beside
 // the cannon: the orange tube fires rockets, the red one missiles. They share it, firing in turn
 // when you have both. It goes on the roomier side; the ball-count sign moves to the other.
-const pod = { up: 0, kick: { rocket: 0, missile: 0 }, fx: [] };
+const pod = { up: 0, kick: { rocket: 0, missile: 0 }, fx: [], ang: null };
 const POD_S = 1.65;   // the side launcher is drawn this much bigger than its own units
+const POD_PIV = 0.3 * POD_S;   // height of its pivot above the floor
+// A missile leaves the side launcher pointing straight at its target, so the launcher swings round to
+// face that block before one is due, then back to your aim for rockets.
+function missileAim(x) {
+  const t = missileTarget({ x }); if (!t) return null;
+  const a = Math.atan2(t.r + 0.5 - (FLOOR - POD_PIV), t.c + 0.5 - x);
+  return Math.max(-Math.PI + 0.14, Math.min(-0.14, a));
+}
+function nextSpecial() {
+  for (let i = launchIdx; i < S.balls; i++) { const k = streamKind(i, S.balls); if (k) return k; }
+  return null;
+}
 // a launch: flame and smoke out of the front of the tube, and a smaller back-blast
 function podFire(kind) {
   pod.kick[kind] = 1;
-  const x = podX(S.launchX), a = cannon.ang, off = kind === 'rocket' ? -0.055 : 0.055;
+  const x = podX(S.launchX), a = kind === 'missile' ? (missileAim(x) ?? cannon.ang) : cannon.ang, off = kind === 'rocket' ? -0.055 : 0.055;
   const at = u => [x + (u * Math.cos(a) - off * Math.sin(a)) * POD_S, FLOOR - 0.3 * POD_S + (u * Math.sin(a) + off * Math.cos(a)) * POD_S];
   const [mx, my] = at(0.44), [bx, by] = at(-0.1), ca = Math.cos(a), sa = Math.sin(a);
   for (let i = 0; i < 12; i++) {
@@ -1978,7 +1990,14 @@ function drawPod(time, dt) {
   pod.up += ((podShown() ? 1 : 0) - pod.up) * Math.min(1, dt * 5);
   for (const k in pod.kick) pod.kick[k] = Math.max(0, pod.kick[k] - dt * 6);
   if (pod.up < 0.02) return;
-  const x = podX(cannon.x), pw = S.power || {}, a = cannon.ang, live = mode === 'run';
+  const x = podX(cannon.x), pw = S.power || {}, live = mode === 'run';
+  // follow the cannon, or turn to face the next missile's target
+  let want = cannon.ang;
+  if (live && missileShot && queue > 0 && nextSpecial() === 'missile') want = missileAim(podX(S.launchX)) ?? want;
+  if (pod.ang == null) pod.ang = want;
+  let da = want - pod.ang; while (da > Math.PI) da -= 2 * Math.PI; while (da < -Math.PI) da += 2 * Math.PI;
+  pod.ang += da * Math.min(1, dt * 9);
+  const a = pod.ang;
   const hasR = pw.rocket > 0 || (live && rocketShot), hasM = pw.missile > 0 || (live && missileShot);
   ctx.save(); ctx.translate(0, (1 - pod.up) * 0.6); ctx.globalAlpha *= pod.up;
   ctx.translate(x, FLOOR); ctx.scale(POD_S, POD_S); ctx.translate(-x, -FLOOR);
@@ -2781,7 +2800,8 @@ function tick(dt) {
           color: doubleShot ? '#ffd54a' : undefined });
         const nb = balls[balls.length - 1];
         if (special && side !== 1) {
-          nb.x = podX(S.launchX); podFire(special);   // specials come out of the side launcher
+          nb.x = podX(S.launchX); nb.y = FLOOR - POD_PIV; podFire(special);   // specials come out of the side launcher
+          if (special === 'missile') { const ma = missileAim(nb.x); if (ma != null) { nb.vx = Math.cos(ma) * SPEED; nb.vy = Math.sin(ma) * SPEED; } }
           if (special === 'rocket') { nb.spiral = 0; nb.rocket = true; nb.power = rocketPower(); nb.color = '#ff7a3d'; st('rockets'); Sound.play('rocket'); }
           else { nb.missile = true; nb.color = '#e8e8f0'; st('missiles'); Sound.play('rocket'); }
         }
