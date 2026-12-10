@@ -101,15 +101,16 @@ function fmtStat(k, v) {
 // Stats: four headline tiles (this game, with the record underneath), then the full table folded away.
 // A star marks a new best.
 const HEADLINE = ['level', 'blocks', 'bestShot', 'time'];
-const SHORT = { level: 'Level', blocks: 'Blocks', bestShot: 'Best shot', time: 'Time' };
-function statsTable() {
+const SHORT = { level: 'Level', blocks: 'Blocks', bestShot: 'Best shot', time: 'Time', maxBalls: 'Balls' };
+// gameOver: the level is already shown big above, so its tile gives way to the ball count
+function statsTable(gameOver) {
   const a = loadAllTime(), g = gameStats(), done = S.stats.committed;
   const row = k => {
     const cur = g[k] || 0, prev = a.best[k] || 0;
     return { cur, isNew: !done && a.games > 0 && cur > prev, bestV: done ? prev : Math.max(prev, cur) };
   };
   let html = '<div class="tiles">';
-  for (const k of HEADLINE) {
+  for (const k of gameOver ? ['blocks', 'bestShot', 'time', 'maxBalls'] : HEADLINE) {
     const r = row(k);
     html += `<div class="tile${r.isNew ? ' new' : ''}"><small>${SHORT[k]}</small><b>${fmtStat(k, r.cur)}${r.isNew ? ' ★' : ''}</b><span>best ${fmtStat(k, r.bestV)}</span></div>`;
   }
@@ -2917,7 +2918,7 @@ function showOver() {
   const isNew = prevBest > 0 && S.level > prevBest, top = Math.max(best, S.level, prevBest);
   $('overInfo').innerHTML = `<div class="scores"><div class="bestline"><small>Level reached</small><b class="cur">${S.level}</b></div>`
     + `<div class="bestline"><small>Best level</small><b>${top}</b></div></div>${isNew ? '<p class="newbest">★ New best level!</p>' : ''}`;
-  $('overStats').innerHTML = statsTable();
+  $('overStats').innerHTML = statsTable(true);
   $('overUndoBtn').style.display = undoSnap ? '' : 'none';
   show('over');
 }
