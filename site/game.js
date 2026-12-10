@@ -1916,14 +1916,47 @@ function drawPenguins(time) {
 // While you hold rockets or missiles (or they are in this shot), a twin-tube launcher stands beside
 // the cannon: the orange tube fires rockets, the red one missiles. They share it, firing in turn
 // when you have both. It goes on the roomier side; the ball-count sign moves to the other.
-const pod = { up: 0, kick: { rocket: 0, missile: 0 } };
+const pod = { up: 0, kick: { rocket: 0, missile: 0 }, fx: [] };
+const POD_S = 1.65;   // the side launcher is drawn this much bigger than its own units
+// a launch: flame and smoke out of the front of the tube, and a smaller back-blast
+function podFire(kind) {
+  pod.kick[kind] = 1;
+  const x = podX(S.launchX), a = cannon.ang, off = kind === 'rocket' ? -0.055 : 0.055;
+  const at = u => [x + (u * Math.cos(a) - off * Math.sin(a)) * POD_S, FLOOR - 0.3 * POD_S + (u * Math.sin(a) + off * Math.cos(a)) * POD_S];
+  const [mx, my] = at(0.44), [bx, by] = at(-0.1), ca = Math.cos(a), sa = Math.sin(a);
+  for (let i = 0; i < 12; i++) {
+    const sp = 0.5 + Math.random() * 1.3, j = (Math.random() - 0.5) * 0.9;
+    pod.fx.push({ kind: 'flame', x: mx, y: my, vx: (ca - sa * j) * sp, vy: (sa + ca * j) * sp, t: 0, life: 0.3 + Math.random() * 0.2, r: 0.13 + Math.random() * 0.09 });
+  }
+  for (let i = 0; i < 5; i++) {
+    const sp = 0.4 + Math.random() * 0.8, j = (Math.random() - 0.5) * 1.2;
+    pod.fx.push({ kind: 'flame', x: bx, y: by, vx: -(ca - sa * j) * sp, vy: -(sa + ca * j) * sp, t: 0, life: 0.25, r: 0.1 });
+  }
+  for (let i = 0; i < 8; i++) {
+    const [sx, sy] = i < 5 ? [mx, my] : [bx, by], d = i < 5 ? 1 : -1;
+    pod.fx.push({ kind: 'smoke', x: sx, y: sy, vx: d * ca * (0.3 + Math.random() * 0.5) + (Math.random() - 0.5) * 0.5, vy: d * sa * 0.4 - 0.2, t: 0, life: 1.1 + Math.random() * 0.7, r: 0.13 + Math.random() * 0.08 });
+  }
+}
+function drawPodFx(dt) {
+  pod.fx = pod.fx.filter(f => (f.t += dt) < f.life);
+  for (const f of pod.fx) {
+    f.x += f.vx * dt; f.y += f.vy * dt;
+    const u = f.t / f.life;
+    if (f.kind === 'smoke') { f.vx *= 0.96; f.vy = f.vy * 0.96 - 0.6 * dt; }
+    const r = f.kind === 'smoke' ? f.r * (1 + u * 2.5) : f.r * (1 - u * 0.5);
+    const g = ctx.createRadialGradient(f.x, f.y, 0, f.x, f.y, r);
+    if (f.kind === 'smoke') { g.addColorStop(0, `rgba(185,180,195,${0.7 * (1 - u)})`); g.addColorStop(1, 'rgba(170,165,180,0)'); }
+    else { g.addColorStop(0, `rgba(255,250,210,${1 - u})`); g.addColorStop(0.4, `rgba(255,170,60,${0.9 * (1 - u)})`); g.addColorStop(1, 'rgba(255,80,30,0)'); }
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(f.x, f.y, r, 0, Math.PI * 2); ctx.fill();
+  }
+}
 function podShown() { const pw = S.power || {}; return !!(pw.rocket || pw.missile || (mode === 'run' && (rocketShot || missileShot))); }
 function podDir(x) { return W - x >= x ? 1 : -1; }
-function podX(x) { return Math.max(0.25, Math.min(W - 0.25, x + podDir(x) * 0.62)); }
+function podX(x) { return Math.max(0.3, Math.min(W - 0.3, x + podDir(x) * 0.75)); }
 function signX(x) {
   if (!podShown() && pod.up <= 0) return x + (x > W - 1.2 ? -1 : 1) * 0.66;
   const d = podDir(x), other = d > 0 ? x : W - x;
-  return other >= 0.95 ? x - d * 0.66 : x + d * 1.3;   // no room the other side: stand beyond the launcher
+  return other >= 0.95 ? x - d * 0.66 : x + d * 1.45;   // no room the other side: stand beyond the launcher
 }
 function drawPod(time, dt) {
   pod.up += ((podShown() ? 1 : 0) - pod.up) * Math.min(1, dt * 5);
@@ -1932,7 +1965,7 @@ function drawPod(time, dt) {
   const x = podX(cannon.x), pw = S.power || {}, a = cannon.ang, live = mode === 'run';
   const hasR = pw.rocket > 0 || (live && rocketShot), hasM = pw.missile > 0 || (live && missileShot);
   ctx.save(); ctx.translate(0, (1 - pod.up) * 0.6); ctx.globalAlpha *= pod.up;
-  ctx.translate(x, FLOOR); ctx.scale(1.3, 1.3); ctx.translate(-x, -FLOOR);   // a touch bigger
+  ctx.translate(x, FLOOR); ctx.scale(POD_S, POD_S); ctx.translate(-x, -FLOOR);
   const py = FLOOR - 0.3;
   // tripod
   ctx.strokeStyle = '#4a4655'; ctx.lineWidth = 0.04; ctx.lineCap = 'round';
@@ -1967,6 +2000,7 @@ function drawPod(time, dt) {
 // The cannon rolls to where the balls will be fired from and swings its barrel to follow your aim.
 // Each shot kicks it back and puffs steam. A sign on a stake beside it shows how many balls you have
 // (counting down as the stream goes out).
+let cannonDt = 0;
 let cannon = { x: null, ang: -Math.PI / 2, kick: 0, last: 0, puffs: [], roll: 0 };
 const CAN_PIV = 0.27, CAN_LEN = 0.5;
 function cannonShot() {
@@ -1974,7 +2008,7 @@ function cannonShot() {
   if (Math.random() < 0.35) cannon.puffs.push({ x: (cannon.x ?? S.launchX) + 0.1, y: FLOOR - 0.42, t: 0 });
 }
 function drawCannon(time) {
-  const c = cannon, dt = Math.min(0.05, Math.max(0, (time - (c.last || time)) / 1000)); c.last = time;
+  const c = cannon, dt = Math.min(0.05, Math.max(0, (time - (c.last || time)) / 1000)); c.last = time; cannonDt = dt;
   if (c.x == null) c.x = S.launchX;
   const px = c.x; c.x += (S.launchX - c.x) * Math.min(1, dt * 7); c.roll += (c.x - px) / 0.1;
   // barrel angle: your aim, the stream's direction, or where it last pointed
@@ -2668,7 +2702,7 @@ function tick(dt) {
           color: doubleShot ? '#ffd54a' : undefined });
         const nb = balls[balls.length - 1];
         if (special && side !== 1) {
-          nb.x = podX(S.launchX); pod.kick[special] = 1;   // specials come out of the side launcher
+          nb.x = podX(S.launchX); podFire(special);   // specials come out of the side launcher
           if (special === 'rocket') { nb.spiral = 0; nb.rocket = true; nb.power = rocketPower(); nb.color = '#ff7a3d'; st('rockets'); Sound.play('rocket'); }
           else { nb.missile = true; nb.color = '#e8e8f0'; st('missiles'); Sound.play('rocket'); }
         }
@@ -2976,6 +3010,7 @@ function draw(time) {
 
   // launcher, aim
   drawCannon(time);
+  drawPodFx(Math.min(0.05, cannonDt));
   if (mode === 'run' && firstLand != null) {
     ctx.beginPath(); ctx.arc(firstLand, FLOOR - R, R, 0, Math.PI * 2); ctx.fillStyle = 'rgba(255,255,255,0.6)'; ctx.fill();
   }
