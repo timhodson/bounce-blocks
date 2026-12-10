@@ -1704,12 +1704,14 @@ function drawMoon(time) {
 // waddle after the balls coming back down. A caught ball is either thrown back up into play as a
 // snowball or packed into an ice brick for their igloo. Once the igloo is finished, a returning ball
 // that hits it sets off a snowsplash: 1 Double barrel, and the penguins start building again.
-const PENG_TURNS = 5, IGLOO_BRICKS = 6, IGLOO_R = 0.62, PENG_SCALE = 1.5;
+const PENG_TURNS = 5, IGLOO_BRICKS = 6, IGLOO_R = 0.88, PENG_SCALE = 1.5;
+// the igloo and the cat's wool sit a little further back than the floor the animals walk on
+const BACK = FLOOR - 0.14;
 function spawnPenguins(b) {
   st('penguins'); Sound.play('squawk');
   const x0 = b.c + 0.5;
   // the igloo goes on the roomier side of the floor, away from the launcher
-  const ix = S.launchX < W / 2 ? W - 1.1 - Math.random() * 1.2 : 1.1 + Math.random() * 1.2;
+  const ix = S.launchX < W / 2 ? W - 1.05 - Math.random() * 1.1 : 1.05 + Math.random() * 1.1;
   S.peng = { turns: PENG_TURNS, igloo: { x: ix, built: 0, wob: 0 }, birds: [-0.3, 0, 0.3].map((dx, i) => ({
     x: Math.max(0.4, Math.min(W - 0.4, x0 + dx)), dir: dx < 0 ? -1 : 1, face: dx < 0 ? -1 : 1, vx: 0, step: i,
     fall: { y: b.r + 0.5 - i * 0.15, vy: -2 - i }, carry: null, state: 'walk', t: 0, cool: 0.3 * i })) };
@@ -1743,7 +1745,7 @@ function throwSnowball(k) {
 // a returning ball hitting the finished igloo
 function iglooHit(o) {
   const p = S.peng; if (!p || !iglooDone(p) || o.vy <= 0 || o.dead) return;
-  const ig = p.igloo, dx = o.x - ig.x, dy = o.y - FLOOR;
+  const ig = p.igloo, dx = o.x - ig.x, dy = o.y - BACK;
   if (dy > 0 || Math.hypot(dx, dy) > IGLOO_R + R) return;
   ig.built = 0; ig.wob = 0;
   S.barrels = (S.barrels || 0) + 1; st('splashes');
@@ -1784,7 +1786,7 @@ function updatePenguins(dt) {
     let want;
     if (k.carry === 'brick') {
       // take it to the igloo and pack it on
-      const tx = p.igloo.x + (k.x < p.igloo.x ? -1 : 1) * (IGLOO_R + 0.1), dx = tx - k.x;
+      const tx = besideSpot(p.igloo.x, IGLOO_R + 0.1, k.x, 0.35), dx = tx - k.x;
       if (Math.abs(dx) > 0.08) { k.dir = Math.sign(dx); want = Math.sign(dx) * Math.min(1.6, Math.abs(dx) * 4); }
       else {
         want = 0; k.dir = Math.sign(p.igloo.x - k.x) || 1;
@@ -1828,10 +1830,24 @@ function penguinTurn() {
     p.leave = true; floatText(W / 2, FLOOR - 1, 'Bye!', '#bfe6ff'); Sound.play('squawk');
   }
 }
+// where to stand beside something: the near side, unless that is past the wall
+function besideSpot(cx, gap, from, edge) {
+  const near = cx + (from < cx ? -1 : 1) * gap, far = cx - (from < cx ? -1 : 1) * gap;
+  return near >= edge && near <= W - edge ? near : far;
+}
+// a soft shadow on the floor, to sit things that are set back onto it
+function groundShadow(x, r) {
+  ctx.save(); ctx.translate(x, BACK + 0.02); ctx.scale(1, 0.18);
+  const g = ctx.createRadialGradient(0, 0, 0, 0, 0, r);
+  g.addColorStop(0, 'rgba(0,0,0,0.45)'); g.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+}
 function drawIgloo(p, time) {
   const ig = p.igloo, x = ig.x, n = ig.built, done = iglooDone(p);
   const wob = ig.wob > 0 ? Math.sin(ig.wob / 0.25 * Math.PI) * 0.04 : 0;
-  ctx.save(); ctx.translate(x, FLOOR); ctx.scale(1 + wob, 1 - wob);
+  groundShadow(x, IGLOO_R * 1.05);
+  ctx.save(); ctx.translate(x, BACK); ctx.scale(1 + wob, 1 - wob);
   // outline of the igloo still to build
   ctx.setLineDash([0.06, 0.06]); ctx.strokeStyle = 'rgba(190,230,255,0.35)'; ctx.lineWidth = 0.025;
   ctx.beginPath(); ctx.arc(0, 0, IGLOO_R, Math.PI, 0); ctx.stroke(); ctx.setLineDash([]);
@@ -1954,9 +1970,9 @@ function podShown() { const pw = S.power || {}; return !!(pw.rocket || pw.missil
 function podDir(x) { return W - x >= x ? 1 : -1; }
 function podX(x) { return Math.max(0.3, Math.min(W - 0.3, x + podDir(x) * 0.75)); }
 function signX(x) {
-  if (!podShown() && pod.up <= 0) return x + (x > W - 1.2 ? -1 : 1) * 0.66;
+  if (!podShown() && pod.up <= 0) return x + (x > W - 1.45 ? -1 : 1) * 0.98;
   const d = podDir(x), other = d > 0 ? x : W - x;
-  return other >= 0.95 ? x - d * 0.66 : x + d * 1.45;   // no room the other side: stand beyond the launcher
+  return other >= 1.3 ? x - d * 0.98 : x + d * 1.75;   // no room the other side: stand beyond the side launcher
 }
 function drawPod(time, dt) {
   pod.up += ((podShown() ? 1 : 0) - pod.up) * Math.min(1, dt * 5);
@@ -2026,8 +2042,38 @@ function drawCannon(time) {
     g.addColorStop(0, `rgba(235,232,245,${0.6 * (1 - f)})`); g.addColorStop(1, 'rgba(235,232,245,0)');
     ctx.fillStyle = g; ctx.beginPath(); ctx.arc(sx, sy, r, 0, Math.PI * 2); ctx.fill();
   }
-  // barrel, kicked back along its length on each shot; a second one slides out beside it for a Double barrel
   const twinOn = armed || (mode === 'run' && doubleShot && queue > 0);
+  // the sign on a stake: how many balls. Above it, while you have any, a board for Double barrels:
+  // tap either board to arm one (see the pointer handlers).
+  const n = mode === 'run' && queue > 0 ? queue : S.balls, dim = mode === 'run' && queue === 0;
+  const sx = signX(x), label = '×' + n;
+  const bw = 0.24 + label.length * 0.12, bh = 0.3, by = FLOOR - 0.78;
+  const nb = S.barrels || 0, showDbl = nb > 0 || twinOn, dl = '⇈' + nb, dw = 0.24 + dl.length * 0.12, dy = by - 0.36;
+  const top = showDbl ? dy : by;
+  ctx.fillStyle = '#6a4423'; ctx.fillRect(sx - 0.03, top + 0.1, 0.06, FLOOR - top - 0.1);
+  ctx.fillStyle = '#4a2e16'; ctx.beginPath(); ctx.moveTo(sx - 0.03, FLOOR); ctx.lineTo(sx, FLOOR + 0.04); ctx.lineTo(sx + 0.03, FLOOR); ctx.fill();
+  const board = (cx, y0, w, lbl, gold, txt) => {
+    const wg = ctx.createLinearGradient(0, y0, 0, y0 + bh);
+    if (gold) { wg.addColorStop(0, '#ffe58a'); wg.addColorStop(1, '#d9a520'); } else { wg.addColorStop(0, '#d9a066'); wg.addColorStop(1, '#9a6334'); }
+    ctx.fillStyle = wg; roundRect(cx - w / 2, y0, w, bh, 0.04); ctx.fill();
+    ctx.strokeStyle = gold ? 'rgba(120,80,0,0.45)' : 'rgba(80,45,15,0.6)'; ctx.lineWidth = 0.015;
+    ctx.beginPath(); ctx.moveTo(cx - w / 2 + 0.03, y0 + bh / 2); ctx.lineTo(cx + w / 2 - 0.03, y0 + bh / 2); ctx.stroke();
+    ctx.strokeStyle = gold ? '#8a6200' : '#5e3a18'; ctx.lineWidth = 0.025; roundRect(cx - w / 2, y0, w, bh, 0.04); ctx.stroke();
+    ctx.fillStyle = '#3a3640';
+    for (const nx of [-1, 1]) { ctx.beginPath(); ctx.arc(cx + nx * (w / 2 - 0.05), y0 + 0.05, 0.015, 0, Math.PI * 2); ctx.fill(); }
+    text(lbl, cx + 0.01, y0 + bh / 2 + 0.015, 0.22, NUM, gold ? 'rgba(255,255,255,0.35)' : 'rgba(60,30,8,0.5)');
+    text(lbl, cx, y0 + bh / 2, 0.22, NUM, txt);
+  };
+  if (showDbl) {
+    if (twinOn) {   // armed: the board glows
+      const pu = 0.5 + 0.5 * Math.sin(time / 200);
+      ctx.fillStyle = `rgba(255,213,74,${0.18 + 0.2 * pu})`; roundRect(sx - dw / 2 - 0.06, dy - 0.06, dw + 0.12, bh + 0.12, 0.08); ctx.fill();
+    }
+    board(sx, dy, dw, dl, twinOn, twinOn ? '#3a2600' : '#ffd54a');
+  }
+  board(sx, by, bw, label, false, dim ? '#e8d3b8' : '#fff8ec');
+  c.hit = { x0: sx - Math.max(bw, showDbl ? dw : 0) / 2 - 0.08, x1: sx + Math.max(bw, showDbl ? dw : 0) / 2 + 0.08, y0: top - 0.08, y1: by + bh + 0.08 };
+  // barrel, kicked back along its length on each shot; a second one slides out beside it for a Double barrel
   c.twin = (c.twin || 0) + ((twinOn ? 1 : 0) - (c.twin || 0)) * Math.min(1, dt * 10);
   const offs = c.twin > 0.02 ? [-0.105 * c.twin, 0.105 * c.twin] : [0];
   const loaded = mode !== 'run' || queue > 0;
@@ -2085,36 +2131,6 @@ function drawCannon(time) {
   // steam valve pipe
   ctx.fillStyle = '#6e6a78'; ctx.fillRect(x + 0.09, py - 0.17, 0.035, 0.1);
   ctx.fillStyle = '#c8963e'; ctx.fillRect(x + 0.075, py - 0.19, 0.065, 0.03);
-  // the sign on a stake: how many balls. Above it, while you have any, a board for Double barrels:
-  // tap either board to arm one (see the pointer handlers).
-  const n = mode === 'run' && queue > 0 ? queue : S.balls, dim = mode === 'run' && queue === 0;
-  const sx = signX(x), label = '×' + n;
-  const bw = 0.24 + label.length * 0.12, bh = 0.3, by = FLOOR - 0.78;
-  const nb = S.barrels || 0, showDbl = nb > 0 || twinOn, dl = '⇈' + nb, dw = 0.24 + dl.length * 0.12, dy = by - 0.36;
-  const top = showDbl ? dy : by;
-  ctx.fillStyle = '#6a4423'; ctx.fillRect(sx - 0.03, top + 0.1, 0.06, FLOOR - top - 0.1);
-  ctx.fillStyle = '#4a2e16'; ctx.beginPath(); ctx.moveTo(sx - 0.03, FLOOR); ctx.lineTo(sx, FLOOR + 0.04); ctx.lineTo(sx + 0.03, FLOOR); ctx.fill();
-  const board = (cx, y0, w, lbl, gold, txt) => {
-    const wg = ctx.createLinearGradient(0, y0, 0, y0 + bh);
-    if (gold) { wg.addColorStop(0, '#ffe58a'); wg.addColorStop(1, '#d9a520'); } else { wg.addColorStop(0, '#d9a066'); wg.addColorStop(1, '#9a6334'); }
-    ctx.fillStyle = wg; roundRect(cx - w / 2, y0, w, bh, 0.04); ctx.fill();
-    ctx.strokeStyle = gold ? 'rgba(120,80,0,0.45)' : 'rgba(80,45,15,0.6)'; ctx.lineWidth = 0.015;
-    ctx.beginPath(); ctx.moveTo(cx - w / 2 + 0.03, y0 + bh / 2); ctx.lineTo(cx + w / 2 - 0.03, y0 + bh / 2); ctx.stroke();
-    ctx.strokeStyle = gold ? '#8a6200' : '#5e3a18'; ctx.lineWidth = 0.025; roundRect(cx - w / 2, y0, w, bh, 0.04); ctx.stroke();
-    ctx.fillStyle = '#3a3640';
-    for (const nx of [-1, 1]) { ctx.beginPath(); ctx.arc(cx + nx * (w / 2 - 0.05), y0 + 0.05, 0.015, 0, Math.PI * 2); ctx.fill(); }
-    text(lbl, cx + 0.01, y0 + bh / 2 + 0.015, 0.22, NUM, gold ? 'rgba(255,255,255,0.35)' : 'rgba(60,30,8,0.5)');
-    text(lbl, cx, y0 + bh / 2, 0.22, NUM, txt);
-  };
-  if (showDbl) {
-    if (twinOn) {   // armed: the board glows
-      const pu = 0.5 + 0.5 * Math.sin(time / 200);
-      ctx.fillStyle = `rgba(255,213,74,${0.18 + 0.2 * pu})`; roundRect(sx - dw / 2 - 0.06, dy - 0.06, dw + 0.12, bh + 0.12, 0.08); ctx.fill();
-    }
-    board(sx, dy, dw, dl, twinOn, twinOn ? '#3a2600' : '#ffd54a');
-  }
-  board(sx, by, bw, label, false, dim ? '#e8d3b8' : '#fff8ec');
-  c.hit = { x0: sx - Math.max(bw, showDbl ? dw : 0) / 2 - 0.08, x1: sx + Math.max(bw, showDbl ? dw : 0) / 2 + 0.08, y0: top - 0.08, y1: by + bh + 0.08 };
 }
 
 // ---------- the cat ----------
@@ -2126,7 +2142,7 @@ function spawnCat(b) {
   st('cats'); Sound.play('meow');
   S.cat = { x: b.c + 0.5, dir: chance(0.5) ? 1 : -1, turns: CAT_TURNS, coat: rnd(CAT_COATS.length), held: 0,
     fall: { y: b.r + 0.5, vy: 0, rot: Math.PI }, state: 'walk', t: 0, cool: 0, sitT: 0,
-    wool: { x: S.launchX < W / 2 ? W - 0.9 - Math.random() * 1.2 : 0.9 + Math.random() * 1.2, n: 0, wob: 0, seed: Math.random() * 1000 | 0 } };
+    wool: { x: S.launchX < W / 2 ? W - 1 - Math.random() * 1.2 : 1 + Math.random() * 1.2, n: 0, wob: 0, seed: Math.random() * 1000 | 0 } };
   burst(b.c + 0.5, b.r + 0.5, '#ffc078', 14);
   floatText(b.c + 0.5, b.r + 0.2, 'Meow!', '#ffc078');
 }
@@ -2181,7 +2197,7 @@ function updateCat(dt) {
   if (k.state === 'sit') { ease(0); k.x += k.vx * dt; if ((k.sitT -= dt) <= 0) { k.state = 'walk'; k.t = 0; } return; }
   // carrying a caught ball: take it to the wool pile and tangle it in
   if (k.carry && k.wool) {
-    const tx = k.wool.x + (k.x < k.wool.x ? -1 : 1) * (woolR(k.wool) + 0.2), dx = tx - k.x;
+    const tx = besideSpot(k.wool.x, woolR(k.wool) + 0.2, k.x, 0.4), dx = tx - k.x;
     if (Math.abs(dx) > 0.08) { k.dir = Math.sign(dx); let want = Math.sign(dx) * Math.min(1.8, Math.abs(dx) * 4); if (Math.abs(k.face - k.dir) > 0.6) want = 0; ease(want); k.x = Math.max(0.4, Math.min(W - 0.4, k.x + k.vx * dt)); return; }
     k.dir = Math.sign(k.wool.x - k.x) || 1; ease(0);
     if (Math.abs(k.face - k.dir) < 0.3) {
@@ -2227,11 +2243,11 @@ function catTurn() {
 // The cat hoards the balls it pounces on in a pile of tangled wool. Once the pile is big enough, a
 // ball coming down onto it untangles the lot: 1 Double barrel, and the hoarding starts again.
 const WOOL_FULL = 3, WOOL_COLS = ['#ff7eb6', '#ffd54a', '#7fd8ff', '#b47cff', '#9cf07a'];
-function woolR(w) { return 0.16 + Math.min(w.n, WOOL_FULL) * 0.075; }
+function woolR(w) { return 0.22 + Math.min(w.n, WOOL_FULL) * 0.11; }
 function woolHit(o) {
   const k = S.cat; if (!k || !k.wool || k.leave || k.wool.n < WOOL_FULL || o.vy <= 0 || o.dead) return;
   const w = k.wool, r = woolR(w);
-  if (Math.hypot(o.x - w.x, o.y - (FLOOR - r)) > r + R) return;
+  if (Math.hypot(o.x - w.x, o.y - (BACK - r)) > r + R) return;
   w.n = 0; w.wob = 0;
   S.barrels = (S.barrels || 0) + 1; st('untangles');
   for (let i = 0; i < 5; i++) burst(w.x, FLOOR - r, WOOL_COLS[i], 10);
@@ -2245,10 +2261,11 @@ function drawWool(time) {
   const w = k.wool;
   if (w.wob > 0) w.wob = Math.max(0, w.wob - 1 / 60);
   const r = woolR(w), wob = w.wob > 0 ? Math.sin(w.wob / 0.3 * Math.PI) * 0.08 : 0, full = w.n >= WOOL_FULL;
-  const cx = w.x, cy = FLOOR - r * (1 - wob);
+  const cx = w.x, cy = BACK - r * (1 - wob);
+  if (w.n > 0) groundShadow(cx, r * 1.1);
   if (w.n === 0) {   // just a loose strand to show where the pile will be
     ctx.strokeStyle = 'rgba(255,126,182,0.5)'; ctx.lineWidth = 0.03; ctx.lineCap = 'round';
-    ctx.beginPath(); ctx.moveTo(cx - 0.25, FLOOR - 0.03); ctx.quadraticCurveTo(cx, FLOOR - 0.15, cx + 0.25, FLOOR - 0.03); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(cx - 0.3, BACK); ctx.quadraticCurveTo(cx, BACK - 0.15, cx + 0.3, BACK); ctx.stroke();
     return;
   }
   if (full) {
@@ -2983,8 +3000,8 @@ function draw(time) {
   for (const a of S.items) if (a.kind === 'portalIn') for (const o of outs) drawPortalLink(a, o, time);
   for (const w of winks) drawWink(w);
   for (const rb of S.robots || []) drawRobot(rb, time);
-  drawCat(time);
   drawWool(time);
+  drawCat(time);
   drawPenguins(time);
   drawLedges(time);
   if (S.fever) for (const e of S.eggs || []) drawEgg(e, time);
