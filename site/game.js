@@ -360,7 +360,16 @@ const Sound = (() => {
     },
     play(name, arg) { if (!on || !ac || ac.state !== 'running') return; try { if (FX[name]) FX[name](arg); } catch (e) {} },
     get on() { return on; },
-    toggle() { on = !on; localStorage.setItem('bounceblocks.sound', on ? '1' : '0'); if (on) { unlock(); FX.ding(); } else setHum(false); return on; },
+    get running() { return !!ac && ac.state === 'running'; },
+    // must be called from inside a tap, so iOS lets the audio start
+    set(v) {
+      on = v; localStorage.setItem('bounceblocks.sound', on ? '1' : '0');
+      if (!on) { setHum(false); return on; }
+      unlock();
+      if (ac) { if (ac.state === 'running') FX.ding(); else ac.resume().then(() => { if (on) FX.ding(); }).catch(() => {}); }
+      return on;
+    },
+    toggle() { return this.set(!on); },
   };
 })();
 // iOS only lets audio start from a finished tap (touchend/click), so listen for all of these
@@ -3088,6 +3097,23 @@ rebuildMap();
 resize();
 updateHud();
 if (mode === 'over') showOver();
-// first visit: show how to play
-if (!localStorage.getItem('bounceblocks.seenHelp')) { show('help'); localStorage.setItem('bounceblocks.seenHelp', '1'); }
+// On load, ask about sound: phones only let audio start from a tap, so the answer doubles as
+// that tap. On a first visit, how to play follows.
+function askSound() {
+  $('soundOnBtn').classList.toggle('primary', Sound.on);
+  $('soundOffBtn').classList.toggle('primary', !Sound.on);
+  show('soundAsk');
+}
+function soundChosen(v) {
+  Sound.set(v); soundLabel(); hide('soundAsk');
+  if (!localStorage.getItem('bounceblocks.seenHelp')) { show('help'); localStorage.setItem('bounceblocks.seenHelp', '1'); }
+}
+$('soundOnBtn').onclick = () => soundChosen(true);
+$('soundOffBtn').onclick = () => soundChosen(false);
+askSound();
+// back from the background with sound on but the audio didn't come back: ask again
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) return;
+  setTimeout(() => { if (!document.hidden && Sound.on && !Sound.running && !$('soundAsk').classList.contains('show')) askSound(); }, 600);
+});
 requestAnimationFrame(frame);
