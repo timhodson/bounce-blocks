@@ -1767,7 +1767,7 @@ function updatePenguins(dt) {
     }
     if (k.land > 0) k.land -= dt;
     k.face += Math.max(-dt * 8, Math.min(dt * 8, k.dir - k.face));
-    k.step += dt * (2 + Math.abs(k.vx) * 9);
+    k.step += dt * (2 + Math.abs(k.vx) * 3);   // waddle cadence: about 1 step a second strolling, 4 when hurrying
     const ease = want => { k.vx += (want - k.vx) * Math.min(1, dt * 7); };
     if (p.leave) {   // belly-slide off the side
       k.dir = k.x < W / 2 ? -1 : 1; k.slide = true; ease(k.dir * 3.2);
@@ -1867,15 +1867,17 @@ function drawPenguin(k, time) {
   const fs = Math.sign(k.face) || 1, fw = Math.max(0.3, Math.abs(k.face));
   const moving = !k.fall && Math.abs(k.vx) > 0.05;
   if (k.slide) rot = fs * 1.35;   // belly-slide
-  const sway = moving && !k.slide ? Math.sin(k.step * 4) * 0.12 : 0;
-  ctx.save(); ctx.translate(k.x, y - lift); ctx.rotate(rot + sway * 0.6);
+  // waddle: rock from foot to foot about the floor, rising a little onto each foot as the other lifts
+  const ph = k.step * 2.5, wad = moving && !k.slide ? Math.sin(ph) : 0;
+  const bob = moving && !k.slide ? Math.abs(wad) * 0.035 : 0;
+  ctx.save(); ctx.translate(k.x, y - lift - bob); ctx.rotate(rot + wad * 0.22);
   ctx.scale(PENG_SCALE * fs * fw * (1 + sq * 0.5), PENG_SCALE * (1 - sq));
   ctx.translate(0, k.slide ? -0.12 : 0);
   // feet
   ctx.fillStyle = '#ff9a2e';
-  const st2 = moving ? Math.sin(k.step * 4) * 0.03 : 0;
-  ctx.beginPath(); ctx.ellipse(-0.06, -0.015 + st2, 0.06, 0.025, 0, 0, Math.PI * 2); ctx.fill();
-  ctx.beginPath(); ctx.ellipse(0.07, -0.015 - st2, 0.06, 0.025, 0, 0, Math.PI * 2); ctx.fill();
+  const upB = Math.max(0, wad * fs) * 0.07, upF = Math.max(0, -wad * fs) * 0.07;   // the foot off the ground
+  ctx.beginPath(); ctx.ellipse(-0.06, -0.015 - upB, 0.06, 0.025, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(0.07, -0.015 - upF, 0.06, 0.025, 0, 0, Math.PI * 2); ctx.fill();
   // body
   const bg = ctx.createLinearGradient(-0.15, -0.45, 0.15, 0);
   bg.addColorStop(0, '#3a4256'); bg.addColorStop(1, '#151a26');
@@ -1888,7 +1890,7 @@ function drawPenguin(k, time) {
   ctx.fillStyle = '#151a26'; ctx.beginPath(); ctx.arc(0.065, -0.4, 0.016, 0, Math.PI * 2); ctx.fill();
   ctx.fillStyle = '#ff9a2e'; ctx.beginPath(); ctx.moveTo(0.09, -0.385); ctx.lineTo(0.16, -0.37); ctx.lineTo(0.09, -0.355); ctx.closePath(); ctx.fill();
   // flipper: flaps when falling or cheering, swings back to throw
-  let fa = 0.25 + (moving ? Math.sin(k.step * 4) * 0.15 : 0);
+  let fa = moving && !k.slide ? 0.65 + wad * 0.3 : 0.25;   // flippers held out for balance
   if (k.fall) fa = 0.6 + Math.sin(k.flap || 0) * 0.7;
   if (k.state === 'cheer') fa = 1.2 + Math.sin(k.t * 18) * 0.4;
   if (k.state === 'wind') fa = k.t < 0.35 ? -1.2 * (k.t / 0.35) : 1.6;
