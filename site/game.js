@@ -2021,7 +2021,7 @@ let cannon = { x: null, ang: -Math.PI / 2, kick: 0, last: 0, puffs: [], roll: 0 
 const CAN_PIV = 0.27, CAN_LEN = 0.5;
 function cannonShot() {
   cannon.kick = 1;
-  if (Math.random() < 0.35) cannon.puffs.push({ x: (cannon.x ?? S.launchX) + 0.1, y: FLOOR - 0.42, t: 0 });
+  if (Math.random() < 0.35) cannon.puffs.push({ x: (cannon.x ?? S.launchX) + 0.28, y: FLOOR - 0.4, t: 0 });
 }
 function drawCannon(time) {
   const c = cannon, dt = Math.min(0.05, Math.max(0, (time - (c.last || time)) / 1000)); c.last = time; cannonDt = dt;
@@ -2104,33 +2104,49 @@ function drawCannon(time) {
   }
   ctx.restore();
   drawPod(time, dt);
-  // carriage: iron base with two cog wheels
-  const base = ctx.createLinearGradient(0, FLOOR - 0.2, 0, FLOOR);
-  base.addColorStop(0, '#6e6a78'); base.addColorStop(1, '#2e2a36');
-  ctx.fillStyle = base; ctx.beginPath();
-  ctx.moveTo(x - 0.34, FLOOR); ctx.lineTo(x - 0.24, FLOOR - 0.16); ctx.lineTo(x + 0.24, FLOOR - 0.16); ctx.lineTo(x + 0.34, FLOOR); ctx.closePath(); ctx.fill();
-  for (const wx of [-0.24, 0.24]) {
-    ctx.save(); ctx.translate(x + wx, FLOOR - 0.1); ctx.rotate(c.roll);
-    ctx.fillStyle = '#3e3a46'; ctx.beginPath();
-    for (let k = 0; k < 16; k++) { const t = k * Math.PI / 8, r = k % 2 ? 0.1 : 0.08; ctx.lineTo(Math.cos(t - 0.15) * r, Math.sin(t - 0.15) * r); ctx.lineTo(Math.cos(t + 0.15) * r, Math.sin(t + 0.15) * r); }
-    ctx.closePath(); ctx.fill();
-    ctx.fillStyle = '#c8963e'; ctx.beginPath(); ctx.arc(0, 0, 0.035, 0, Math.PI * 2); ctx.fill();
+  // carriage: a pentagon frame of riveted girders, with cross-bracing, on three spoked wheels
+  const P = [[-0.27, -0.1], [-0.33, -0.25], [0, -0.38], [0.33, -0.25], [0.27, -0.1]].map(([u, v]) => [x + u, FLOOR + v]);
+  const mid = [x, FLOOR - 0.1];
+  const beam = (a, b, w) => {
+    ctx.lineWidth = w; ctx.strokeStyle = '#2c2934'; ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
+    ctx.lineWidth = w * 0.45; ctx.strokeStyle = '#7a7686'; ctx.beginPath(); ctx.moveTo(a[0], a[1] - w * 0.18); ctx.lineTo(b[0], b[1] - w * 0.18); ctx.stroke();
+  };
+  ctx.lineCap = 'round';
+  // backing plate, dark, so the frame reads as solid
+  ctx.fillStyle = 'rgba(30,26,38,0.85)'; ctx.beginPath(); P.forEach((q, i) => i ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1])); ctx.closePath(); ctx.fill();
+  // cross-bracing: a truss from the bottom middle and the centre out to the corners
+  for (const q of [P[1], P[2], P[3]]) beam(mid, q, 0.03);
+  beam([P[1][0], P[1][1]], [P[3][0], P[3][1]], 0.03);
+  // the outer girders
+  for (let i = 0; i < 5; i++) beam(P[i], P[(i + 1) % 5], 0.055);
+  // rivets at every joint
+  ctx.fillStyle = '#c8963e';
+  for (const q of [...P, mid]) { ctx.beginPath(); ctx.arc(q[0], q[1], 0.022, 0, Math.PI * 2); ctx.fill(); }
+  // pressure gauge in the lower left of the frame: the needle drops as the stream goes out
+  const gx = x - 0.15, gy = FLOOR - 0.175, full = mode === 'run' ? queue / Math.max(1, S.balls) : 1;
+  ctx.fillStyle = '#c8963e'; ctx.beginPath(); ctx.arc(gx, gy, 0.058, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#f2ead8'; ctx.beginPath(); ctx.arc(gx, gy, 0.045, 0, Math.PI * 2); ctx.fill();
+  const na = Math.PI * (0.8 + 1.4 * full) + (c.kick > 0 ? Math.sin(time / 30) * 0.08 : 0);
+  ctx.strokeStyle = '#c0392b'; ctx.lineWidth = 0.014; ctx.beginPath(); ctx.moveTo(gx, gy); ctx.lineTo(gx + Math.cos(na) * 0.037, gy + Math.sin(na) * 0.037); ctx.stroke();
+  // brass hub where the barrel pivots, at the top of the frame
+  const hg = ctx.createRadialGradient(x - 0.03, py - 0.04, 0.01, x, py, 0.09);
+  hg.addColorStop(0, '#f6d48a'); hg.addColorStop(1, '#8a5e20');
+  ctx.fillStyle = hg; ctx.beginPath(); ctx.arc(x, py, 0.085, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#4a3010'; ctx.beginPath(); ctx.arc(x, py, 0.025, 0, Math.PI * 2); ctx.fill();
+  // steam valve on the right shoulder
+  ctx.fillStyle = '#6e6a78'; ctx.fillRect(P[3][0] - 0.07, P[3][1] - 0.12, 0.035, 0.1);
+  ctx.fillStyle = '#c8963e'; ctx.fillRect(P[3][0] - 0.085, P[3][1] - 0.14, 0.065, 0.03);
+  // three spoked wheels
+  for (const wx of [-0.22, 0, 0.22]) {
+    ctx.save(); ctx.translate(x + wx, FLOOR - 0.075); ctx.rotate(c.roll * 1.3);
+    ctx.strokeStyle = '#25222c'; ctx.lineWidth = 0.03; ctx.beginPath(); ctx.arc(0, 0, 0.06, 0, Math.PI * 2); ctx.stroke();
+    ctx.strokeStyle = '#8d8898'; ctx.lineWidth = 0.012; ctx.beginPath(); ctx.arc(0, 0, 0.068, 0, Math.PI * 2); ctx.stroke();
+    ctx.strokeStyle = '#5a5664'; ctx.lineWidth = 0.014; ctx.beginPath();
+    for (let k = 0; k < 6; k++) { const t = k * Math.PI / 3; ctx.moveTo(0, 0); ctx.lineTo(Math.cos(t) * 0.055, Math.sin(t) * 0.055); }
+    ctx.stroke();
+    ctx.fillStyle = '#c8963e'; ctx.beginPath(); ctx.arc(0, 0, 0.022, 0, Math.PI * 2); ctx.fill();
     ctx.restore();
   }
-  // brass dome over the pivot, with rivets and a pressure gauge
-  const dg = ctx.createRadialGradient(x - 0.08, py - 0.1, 0.02, x, py, 0.22);
-  dg.addColorStop(0, '#f6d48a'); dg.addColorStop(0.6, '#b07e34'); dg.addColorStop(1, '#5e3f18');
-  ctx.fillStyle = dg; ctx.beginPath(); ctx.arc(x, py + 0.06, 0.2, Math.PI, 0); ctx.lineTo(x + 0.2, FLOOR - 0.12); ctx.lineTo(x - 0.2, FLOOR - 0.12); ctx.closePath(); ctx.fill();
-  ctx.fillStyle = '#5e3f18';
-  for (let k = 0; k < 5; k++) { const t = Math.PI + (k + 0.5) * Math.PI / 5; ctx.beginPath(); ctx.arc(x + Math.cos(t) * 0.17, py + 0.06 + Math.sin(t) * 0.17, 0.012, 0, Math.PI * 2); ctx.fill(); }
-  const gx = x, gy = py + 0.04, full = mode === 'run' ? queue / Math.max(1, S.balls) : 1;
-  ctx.fillStyle = '#f2ead8'; ctx.beginPath(); ctx.arc(gx, gy, 0.065, 0, Math.PI * 2); ctx.fill();
-  ctx.strokeStyle = '#3a2a14'; ctx.lineWidth = 0.015; ctx.stroke();
-  const na = Math.PI * (0.8 + 1.4 * full) + (c.kick > 0 ? Math.sin(time / 30) * 0.08 : 0);
-  ctx.strokeStyle = '#c0392b'; ctx.lineWidth = 0.014; ctx.beginPath(); ctx.moveTo(gx, gy); ctx.lineTo(gx + Math.cos(na) * 0.05, gy + Math.sin(na) * 0.05); ctx.stroke();
-  // steam valve pipe
-  ctx.fillStyle = '#6e6a78'; ctx.fillRect(x + 0.09, py - 0.17, 0.035, 0.1);
-  ctx.fillStyle = '#c8963e'; ctx.fillRect(x + 0.075, py - 0.19, 0.065, 0.03);
 }
 
 // ---------- the cat ----------
