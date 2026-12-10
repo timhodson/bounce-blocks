@@ -56,7 +56,7 @@ const STAT_DEFS = [
   ['blocks', 'Blocks destroyed'], ['damage', 'Damage dealt'], ['bestShot', 'Most blocks in one shot'],
   ['clears', 'Board clears'], ['bombs', 'Bombs set off'], ['zaps', 'Lightning strikes'],
   ['portals', 'Portal trips'], ['robots', 'Robots built'], ['ufos', 'UFOs shot down'],
-  ['stolen', 'Balls stolen by UFOs'], ['chains', 'Chain reactions'], ['flamingos', 'Flamingos chased off'], ['eggs', 'Eggs cracked'], ['eaten', 'Balls eaten by flamingos'], ['rockets', 'Rocket balls fired'], ['missiles', 'Missiles fired'], ['beanstalks', 'Beanstalks grown'], ['leaves', 'Bean leaves cleared'], ['goldeggs', 'Golden eggs'], ['moons', 'Doom Orbs destroyed'], ['cats', 'Cats freed'], ['pats', 'Balls patted by cats'], ['caught', 'Balls caught by cats and penguins'], ['penguins', 'Penguin visits'], ['snowballs', 'Snowballs thrown'], ['bricks', 'Igloo bricks laid'], ['splashes', 'Snowsplashes'], ['time', 'Time played'],
+  ['stolen', 'Balls stolen by UFOs'], ['chains', 'Chain reactions'], ['flamingos', 'Flamingos chased off'], ['eggs', 'Eggs cracked'], ['eaten', 'Balls eaten by flamingos'], ['rockets', 'Rocket balls fired'], ['missiles', 'Missiles fired'], ['beanstalks', 'Beanstalks grown'], ['leaves', 'Bean leaves cleared'], ['goldeggs', 'Golden eggs'], ['moons', 'Doom Orbs destroyed'], ['cats', 'Cats freed'], ['pats', 'Balls patted by cats'], ['caught', 'Balls caught by cats and penguins'], ['wool', 'Balls tangled in wool'], ['untangles', 'Wool piles untangled'], ['penguins', 'Penguin visits'], ['snowballs', 'Snowballs thrown'], ['bricks', 'Igloo bricks laid'], ['splashes', 'Snowsplashes'], ['time', 'Time played'],
 ];
 let shotBlocks = 0;
 function st(key, n = 1) { if (S && S.stats) S.stats[key] = (S.stats[key] || 0) + n; }
@@ -1919,11 +1919,12 @@ const CAT_TURNS = 4, CAT_COATS = [['#f4a259', '#c96d2b', '#fff3e0'], ['#9aa3b5',
 function spawnCat(b) {
   st('cats'); Sound.play('meow');
   S.cat = { x: b.c + 0.5, dir: chance(0.5) ? 1 : -1, turns: CAT_TURNS, coat: rnd(CAT_COATS.length), held: 0,
-    fall: { y: b.r + 0.5, vy: 0, rot: Math.PI }, state: 'walk', t: 0, cool: 0, sitT: 0 };
+    fall: { y: b.r + 0.5, vy: 0, rot: Math.PI }, state: 'walk', t: 0, cool: 0, sitT: 0,
+    wool: { x: S.launchX < W / 2 ? W - 0.9 - Math.random() * 1.2 : 0.9 + Math.random() * 1.2, n: 0, wob: 0, seed: Math.random() * 1000 | 0 } };
   burst(b.c + 0.5, b.r + 0.5, '#ffc078', 14);
   floatText(b.c + 0.5, b.r + 0.2, 'Meow!', '#ffc078');
 }
-function catReady() { const k = S.cat; return k && !k.fall && !k.leave && k.cool <= 0 && k.state !== 'pounce'; }
+function catReady() { const k = S.cat; return k && !k.fall && !k.leave && !k.carry && k.cool <= 0 && k.state !== 'pounce'; }
 // ball vs cat, called from stepBall when a ball is coming down near the floor; true if the cat took it
 function catPlay(o) {
   const k = S.cat;
@@ -1967,11 +1968,23 @@ function updateCat(dt) {
   }
   if (k.state === 'pounce') {
     const u = Math.min(1, k.t / 0.35), e = u * u * (3 - 2 * u); k.x = k.px + (k.tx - k.px) * e; k.vx = 0;
-    if (e >= 1) { k.state = 'sit'; k.t = 0; k.sitT = 0.8; }
+    if (e >= 1) { k.state = 'walk'; k.t = 0; k.carry = !!k.wool; }   // off to add it to the wool pile
     return;
   }
   if (k.state === 'pat') { ease(0); k.x += k.vx * dt; if (k.t > 0.3) { k.state = 'walk'; k.t = 0; } return; }
   if (k.state === 'sit') { ease(0); k.x += k.vx * dt; if ((k.sitT -= dt) <= 0) { k.state = 'walk'; k.t = 0; } return; }
+  // carrying a caught ball: take it to the wool pile and tangle it in
+  if (k.carry && k.wool) {
+    const tx = k.wool.x + (k.x < k.wool.x ? -1 : 1) * (woolR(k.wool) + 0.2), dx = tx - k.x;
+    if (Math.abs(dx) > 0.08) { k.dir = Math.sign(dx); let want = Math.sign(dx) * Math.min(1.8, Math.abs(dx) * 4); if (Math.abs(k.face - k.dir) > 0.6) want = 0; ease(want); k.x = Math.max(0.4, Math.min(W - 0.4, k.x + k.vx * dt)); return; }
+    k.dir = Math.sign(k.wool.x - k.x) || 1; ease(0);
+    if (Math.abs(k.face - k.dir) < 0.3) {
+      k.carry = false; k.wool.n = Math.min(WOOL_FULL, k.wool.n + 1); k.wool.wob = 0.3; st('wool');
+      k.state = 'pat'; k.t = 0; k.cool = 0.3; Sound.play('pat');
+      if (k.wool.n === WOOL_FULL) { floatText(k.wool.x, FLOOR - 1, 'Tangled! Hit it!', '#ffb3d9'); Sound.play('meow'); }
+    }
+    return;
+  }
   // walking: chase the nearest ball that is coming down, otherwise wander and now and then sit
   let tgt = null, bd = Infinity;
   if (mode === 'run') for (const o of balls) if (o.vy > 0 && o.y > FLOOR - 5) { const d = Math.abs(o.x - k.x) + (FLOOR - o.y) * 0.3; if (d < bd) { bd = d; tgt = o; } }
@@ -1996,6 +2009,7 @@ function updateCat(dt) {
 function catTurn() {
   const k = S.cat; if (!k) return;
   if (k.fall) { k.fall = null; }
+  if (k.carry && k.wool) { k.wool.n = Math.min(WOOL_FULL, k.wool.n + 1); k.carry = false; }
   if (k.leave) { S.cat = null; return; }
   if (--k.turns <= 0) {
     k.leave = true; k.dir = k.x < W / 2 ? -1 : 1; k.state = 'walk';
@@ -2003,6 +2017,58 @@ function catTurn() {
     Sound.play('meow');
   }
   k.held = 0;   // caught balls only count for the turn they were caught
+}
+// The cat hoards the balls it pounces on in a pile of tangled wool. Once the pile is big enough, a
+// ball coming down onto it untangles the lot: 1 Double barrel, and the hoarding starts again.
+const WOOL_FULL = 3, WOOL_COLS = ['#ff7eb6', '#ffd54a', '#7fd8ff', '#b47cff', '#9cf07a'];
+function woolR(w) { return 0.16 + Math.min(w.n, WOOL_FULL) * 0.075; }
+function woolHit(o) {
+  const k = S.cat; if (!k || !k.wool || k.leave || k.wool.n < WOOL_FULL || o.vy <= 0 || o.dead) return;
+  const w = k.wool, r = woolR(w);
+  if (Math.hypot(o.x - w.x, o.y - (FLOOR - r)) > r + R) return;
+  w.n = 0; w.wob = 0;
+  S.barrels = (S.barrels || 0) + 1; st('untangles');
+  for (let i = 0; i < 5; i++) burst(w.x, FLOOR - r, WOOL_COLS[i], 10);
+  Sound.play('splash'); shake = 0.15;
+  banner = { t: 0, life: 2, title: 'UNTANGLED!', sub: '+1 Double barrel ⇈', hue: 320 };
+  if (!k.fall) { k.state = 'sit'; k.t = 0; k.sitT = 1; }
+  updateHud();
+}
+function drawWool(time) {
+  const k = S.cat; if (!k || !k.wool || k.leave) return;
+  const w = k.wool;
+  if (w.wob > 0) w.wob = Math.max(0, w.wob - 1 / 60);
+  const r = woolR(w), wob = w.wob > 0 ? Math.sin(w.wob / 0.3 * Math.PI) * 0.08 : 0, full = w.n >= WOOL_FULL;
+  const cx = w.x, cy = FLOOR - r * (1 - wob);
+  if (w.n === 0) {   // just a loose strand to show where the pile will be
+    ctx.strokeStyle = 'rgba(255,126,182,0.5)'; ctx.lineWidth = 0.03; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(cx - 0.25, FLOOR - 0.03); ctx.quadraticCurveTo(cx, FLOOR - 0.15, cx + 0.25, FLOOR - 0.03); ctx.stroke();
+    return;
+  }
+  if (full) {
+    const pu = 0.5 + 0.5 * Math.sin(time / 250);
+    ctx.strokeStyle = `rgba(255,179,217,${0.35 + 0.45 * pu})`; ctx.lineWidth = 0.05;
+    ctx.beginPath(); ctx.arc(cx, cy, r + 0.07 + 0.03 * pu, 0, Math.PI * 2); ctx.stroke();
+  }
+  ctx.save(); ctx.translate(cx, cy); ctx.scale(1 + wob, 1 - wob);
+  const g = ctx.createRadialGradient(-r * 0.3, -r * 0.35, r * 0.1, 0, 0, r);
+  g.addColorStop(0, '#ffc2dd'); g.addColorStop(1, '#c2457e');
+  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.fill();
+  // tangled strands in the colours of the balls it has hoarded
+  ctx.save(); ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.clip();
+  ctx.lineWidth = 0.022; ctx.lineCap = 'round';
+  let sd = w.seed + 1;
+  const rr = () => { sd = (sd * 16807) % 2147483647; return sd / 2147483647; };
+  for (let i = 0; i < 4 + w.n * 3; i++) {
+    ctx.strokeStyle = WOOL_COLS[i % Math.min(WOOL_COLS.length, w.n + 1)];
+    const a = rr() * Math.PI * 2, b = a + 1 + rr() * 2, d = r * (0.3 + rr() * 0.8);
+    ctx.beginPath(); ctx.ellipse(0, 0, d, d * (0.4 + rr() * 0.5), rr() * Math.PI, a, b); ctx.stroke();
+  }
+  ctx.restore();
+  // a loose end trailing on the floor
+  ctx.strokeStyle = WOOL_COLS[0]; ctx.lineWidth = 0.025;
+  ctx.beginPath(); ctx.moveTo(r * 0.7, r * 0.6); ctx.quadraticCurveTo(r + 0.15, r * 0.9 + Math.sin(time / 400) * 0.03, r + 0.3, r * (1 - wob) - 0.02); ctx.stroke();
+  ctx.restore();
 }
 function drawCat(time) {
   const k = S.cat; if (!k) return;
@@ -2506,7 +2572,7 @@ function stepBall(o, h) {
   if (flamCollide(o)) return;
   eggCollide(o);
   if (S.scene) podHit(o);
-  if (S.cat && catPlay(o)) return;
+  if (S.cat) { woolHit(o); if (catPlay(o)) return; }
   if (S.peng) { iglooHit(o); if (pengPlay(o)) return; }
   if (o.y >= FLOOR - R && o.vy > 0) {
     if (o.lives > 0) { Sound.play('bounce'); o.lives--; o.y = FLOOR - R; o.vy = -Math.abs(o.vy); burst(o.x, FLOOR, '#5fd4ff', 10); flashes.push({ c: o.x - 0.5, r: FLOOR - 0.12, w: 1, h: 0.12, color: '95,212,255', t: 0.3 }); }
@@ -2710,6 +2776,7 @@ function draw(time) {
   for (const w of winks) drawWink(w);
   for (const rb of S.robots || []) drawRobot(rb, time);
   drawCat(time);
+  drawWool(time);
   drawPenguins(time);
   drawLedges(time);
   if (S.fever) for (const e of S.eggs || []) drawEgg(e, time);
