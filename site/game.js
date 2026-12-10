@@ -2030,6 +2030,7 @@ function drawCannon(time) {
   const twinOn = armed || (mode === 'run' && doubleShot && queue > 0);
   c.twin = (c.twin || 0) + ((twinOn ? 1 : 0) - (c.twin || 0)) * Math.min(1, dt * 10);
   const offs = c.twin > 0.02 ? [-0.105 * c.twin, 0.105 * c.twin] : [0];
+  const loaded = mode !== 'run' || queue > 0;
   ctx.save(); ctx.translate(x - ca * c.kick * 0.07, py - sa * c.kick * 0.07); ctx.rotate(a);
   for (const off of offs) {
     ctx.save(); ctx.translate(0, off);
@@ -2041,20 +2042,21 @@ function drawCannon(time) {
     ig.addColorStop(0, '#8d8898'); ig.addColorStop(0.5, '#4a4655'); ig.addColorStop(1, '#25222e');
     ctx.fillStyle = ig;
     for (const bx of [0.2, 0.34]) ctx.fillRect(bx, -0.105, 0.035, 0.21);
-    roundRect(CAN_LEN - 0.05, -0.115, 0.09, 0.23, 0.03); ctx.fill();   // muzzle ring
-    ctx.fillStyle = '#1a1620'; ctx.beginPath(); ctx.ellipse(CAN_LEN + 0.04, 0, 0.02, 0.07, 0, 0, Math.PI * 2); ctx.fill();
+    if (loaded) {   // the next ball sits in the mouth, half out, sized to the bore
+      const bc = c.twin > 0.5 ? ['#fff3c0', '#ffd54a', '#c99a10'] : ['#ffffff', '#e9e4f5', '#a99cc7'];
+      const g = ctx.createRadialGradient(CAN_LEN + 0.03, -0.03, 0.01, CAN_LEN + 0.05, 0, 0.085);
+      g.addColorStop(0, bc[0]); g.addColorStop(0.6, bc[1]); g.addColorStop(1, bc[2]);
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(CAN_LEN + 0.05, 0, 0.082, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.fillStyle = ig;
+    roundRect(CAN_LEN - 0.05, -0.115, 0.09, 0.23, 0.03); ctx.fill();   // muzzle ring, over the back of the ball
+    if (!loaded) { ctx.fillStyle = '#1a1620'; ctx.beginPath(); ctx.ellipse(CAN_LEN + 0.04, 0, 0.02, 0.07, 0, 0, Math.PI * 2); ctx.fill(); }
     ctx.restore();
   }
   if (c.twin > 0.02) {   // a brass yoke clamping the two barrels together
     ctx.fillStyle = '#c8963e'; ctx.fillRect(0.08, -0.105 * c.twin - 0.06, 0.06, 0.21 * c.twin + 0.12);
   }
   ctx.restore();
-  // a ball loaded in each muzzle, ready to go (gold for a Double barrel)
-  if (mode !== 'run' || queue > 0) {
-    const d = CAN_LEN + 0.02 - c.kick * 0.07;
-    ctx.fillStyle = c.twin > 0.5 ? '#ffd54a' : '#fff';
-    for (const off of offs) { ctx.beginPath(); ctx.arc(x + ca * d - sa * off, py + sa * d + ca * off, R * 0.85, 0, Math.PI * 2); ctx.fill(); }
-  }
   drawPod(time, dt);
   // carriage: iron base with two cog wheels
   const base = ctx.createLinearGradient(0, FLOOR - 0.2, 0, FLOOR);
