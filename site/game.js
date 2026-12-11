@@ -384,9 +384,17 @@ const Sound = (() => {
     pounce: () => ready('pounce', 80) && (noise(0.2, { f: 800, f2: 2400, q: 1, vol: 0.12 }), tone(300, 0.12, { f2: 160, vol: 0.12, when: 0.18 })),
     pat: () => ready('pat', 50) && (tone(520, 0.05, { f2: 760, type: 'triangle', vol: 0.12 }), noise(0.03, { f: 2500, vol: 0.06 })),
     catland: () => noise(0.1, { f: 400, type: 'lowpass', vol: 0.2 }),
-    squawk: () => (tone(700, 0.09, { f2: 520, type: 'square', vol: 0.05 }), tone(760, 0.14, { f2: 480, type: 'square', vol: 0.05, when: 0.12, vib: 30 })),
-    throw: () => ready('throw', 60) && noise(0.18, { f: 600, f2: 2600, q: 1.5, vol: 0.1 }),
-    brick: () => ready('brick', 60) && (noise(0.08, { f: 900, type: 'lowpass', vol: 0.25 }), tone(240, 0.08, { f2: 180, type: 'triangle', vol: 0.1 })),
+    // penguins and snow, picked on the sound audition page
+    pengIn: () => [0, 0.18, 0.34].forEach((w, i) => voice(0.2, { pitch: [[0, 420 + i * 70], [0.4, 560 + i * 70], [1, 400 + i * 70]], mouth: [[0, 800], [0.4, 1500], [1, 900]], vol: 0.09, when: w })),
+    pengLand: () => ready('pengLand', 60) && (noise(0.08, { f: 300, type: 'lowpass', vol: 0.2 }), tone(200, 0.12, { f2: 340, vol: 0.12, when: 0.02 })),
+    pengIdle: () => ready('pengIdle', 300) && (voice(0.08, { pitch: [[0, 1300], [1, 1500]], mouth: [[0, 2200], [1, 2700]], vol: 0.06, q: 3, attack: 0.008 }), voice(0.08, { pitch: [[0, 1400], [1, 1650]], mouth: [[0, 2200], [1, 2700]], vol: 0.06, q: 3, attack: 0.008, when: 0.12 })),
+    pengOut: () => (tone(1800, 0.7, { f2: 400, vol: 0.08, vib: 10 }), noise(0.8, { f: 1500, q: 2, vol: 0.07, attack: 0.1 })),
+    throw: () => ready('throw', 60) && noise(0.15, { f: 2000, type: 'lowpass', vol: 0.2, attack: 0.01 }),
+    brick: () => ready('brick', 60) && (noise(0.06, { f: 500, type: 'lowpass', vol: 0.25 }), tone(1800, 0.15, { type: 'triangle', vol: 0.06 }), tone(2700, 0.1, { vol: 0.03 })),
+    iglooCrack: () => (noise(0.03, { f: 5000, type: 'highpass', vol: 0.35, attack: 0.001 }), notes([3520, 2960, 2489, 2093], 0.04, { type: 'triangle', vol: 0.03, dur: 0.15 })),
+    // soft and wet, with ice crystals glittering in it
+    snowsplash: () => { noise(0.25, { f: 700, q: 4, vol: 0.35, attack: 0.01 }); crackle(0.7, { vol: 0.07, f: 6000, density: 40, hpf: 4000, when: 0.05 });
+      for (let i = 0; i < 6; i++) tone(3000 + Math.random() * 2500, 0.12 + Math.random() * 0.18, { type: Math.random() < 0.5 ? 'sine' : 'triangle', vol: 0.03, when: 0.05 + Math.random() * 0.5, attack: 0.002 }); },
     splash: () => (noise(0.7, { f: 4000, f2: 300, type: 'lowpass', vol: 0.45, attack: 0.005 }), notes([523, 659, 784, 1047], 0.07, { type: 'triangle', vol: 0.08, dur: 0.18 })),
     moon: () => { tone(70, 1.6, { f2: 45, type: 'sawtooth', vol: 0.12 }); noise(1.6, { f: 200, type: 'lowpass', vol: 0.25 }); },
     laser: () => (tone(1400, 0.45, { f2: 180, type: 'sawtooth', vol: 0.1 }), tone(700, 0.45, { f2: 90, type: 'square', vol: 0.06 })),
@@ -1851,7 +1859,7 @@ const PENG_TURNS = 5, IGLOO_HITS = 3, IGLOO_BRICKS = 6, IGLOO_R = 0.88, PENG_SCA
 // the igloo and the cat's wool sit a little further back than the floor the animals walk on
 const BACK = FLOOR - 0.14;
 function spawnPenguins(b) {
-  st('penguins'); Sound.play('squawk');
+  st('penguins'); Sound.play('pengIn'); pengIdleT = 5 + Math.random() * 4;
   const x0 = b.c + 0.5;
   // the igloo goes on the roomier side of the floor, away from the launcher
   const ix = S.launchX < W / 2 ? W - 1.05 - Math.random() * 1.1 : 1.05 + Math.random() * 1.1;
@@ -1893,7 +1901,7 @@ function iglooHit(o) {
   o.igloo = true;   // each ball counts once
   ig.hits = (ig.hits || 0) + 1;
   if (ig.hits < IGLOO_HITS) {
-    ig.wob = 0.25; Sound.play('brick');
+    ig.wob = 0.25; Sound.play('iglooCrack');
     burst(o.x, o.y, '#e8f6ff', 10);
     const left = IGLOO_HITS - ig.hits;
     floatText(ig.x, BACK - IGLOO_R - 0.2, left === 1 ? '1 more hit!' : left + ' more hits', '#bfe6ff');
@@ -1903,20 +1911,22 @@ function iglooHit(o) {
   S.barrels = (S.barrels || 0) + 1; st('splashes');
   for (let k = 0; k < 4; k++) burst(ig.x + (Math.random() - 0.5) * 0.8, FLOOR - 0.3 - Math.random() * 0.3, k % 2 ? '#ffffff' : '#9fdcff', 22);
   flashes.push({ c: ig.x - 1, r: FLOOR - 1.2, w: 2, h: 1.2, color: '200,235,255', t: 0.4 });
-  shake = 0.25; Sound.play('splash');
+  shake = 0.25; Sound.play('snowsplash');
   banner = { t: 0, life: 2.2, title: 'SNOWSPLASH!', sub: '+1 Double barrel ⇈', hue: 200 };
   for (const k of p.birds) if (!k.fall && !k.carry) { k.state = 'cheer'; k.t = 0; }   // not one mid-throw
   updateHud();
 }
 function pengBusy() { const p = S.peng; return !!p && !p.leave && p.birds.some(k => k.carry === 'snow' && !k.fall); }
+let pengIdleT = 6;   // seconds to the penguins' next chirp
 function updatePenguins(dt) {
   const p = S.peng; if (!p) return;
+  if (!p.leave && !p.birds.some(k => k.fall) && (pengIdleT -= dt) <= 0) { pengIdleT = 6 + Math.random() * 6; Sound.play('pengIdle'); }
   if (p.igloo.wob > 0) p.igloo.wob -= dt;
   for (const k of p.birds) {
     k.t += dt; if (k.cool > 0) k.cool -= dt;
     if (k.fall) {   // flapping down
       const f = k.fall; f.vy += 14 * dt; f.vy = Math.min(f.vy, 7); f.y += f.vy * dt; k.flap = (k.flap || 0) + dt * 18;
-      if (f.y >= FLOOR) { k.fall = null; k.land = 0.25; Sound.play('catland'); burst(k.x, FLOOR - 0.05, '#e8f6ff', 6); }
+      if (f.y >= FLOOR) { k.fall = null; k.land = 0.25; Sound.play('pengLand'); burst(k.x, FLOOR - 0.05, '#e8f6ff', 6); }
       continue;
     }
     if (k.land > 0) k.land -= dt;
@@ -1945,7 +1955,7 @@ function updatePenguins(dt) {
         if (Math.abs(k.face - k.dir) < 0.3) {
           k.carry = null; p.igloo.built = Math.min(IGLOO_BRICKS, p.igloo.built + 1); p.igloo.wob = 0.25; st('bricks');
           Sound.play('brick'); burst(p.igloo.x, FLOOR - 0.3, '#e8f6ff', 6);
-          if (iglooDone(p)) { floatText(p.igloo.x, FLOOR - 1.1, 'Igloo built! Hit it!', '#bfe6ff'); Sound.play('squawk'); }
+          if (iglooDone(p)) { floatText(p.igloo.x, FLOOR - 1.1, 'Igloo built! Hit it!', '#bfe6ff'); Sound.play('pengIdle'); }
           k.cool = 0.3;
         }
       }
@@ -1979,7 +1989,7 @@ function penguinTurn() {
   }
   if (p.leave) { S.peng = null; return; }
   if (--p.turns <= 0) {
-    p.leave = true; floatText(W / 2, FLOOR - 1, 'Bye!', '#bfe6ff'); Sound.play('squawk');
+    p.leave = true; floatText(W / 2, FLOOR - 1, 'Bye!', '#bfe6ff'); Sound.play('pengOut');
   }
 }
 // where to stand beside something: the near side, unless that is past the wall
