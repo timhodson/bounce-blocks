@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Bounce Blocks · Sound audition</title>
+<style>
+  @font-face { font-family:'Russo One'; src:url('fonts/russo-one.woff2') format('woff2'); font-display:swap; }
+  @font-face { font-family:'Lilita One'; src:url('fonts/lilita-one.woff2') format('woff2'); font-display:swap; }
+  :root { --bg:#130b26; --card:#1d1636; --line:#3a2f5c; --text:#f3eefe; --muted:#a99cc7; --gold:#ffd54a; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:linear-gradient(#2a1052, #130b26) fixed; color:var(--text);
+    font-family:"Lilita One", -apple-system, system-ui, sans-serif; letter-spacing:.01em; padding:16px 14px 140px; }
+  main { max-width:560px; margin:0 auto; }
+  h1 { font-family:'Russo One', sans-serif; font-weight:400; font-size:24px; margin:4px 0 6px; }
+  h2 { font-family:'Russo One', sans-serif; font-weight:400; font-size:19px; margin:26px 0 4px; }
+  h3 { font-size:15px; color:var(--muted); margin:16px 0 8px; font-weight:400; text-transform:uppercase; letter-spacing:.06em; }
+  p.note { color:var(--muted); font-size:14px; margin:4px 0 10px; line-height:1.35; }
+  .grid { display:grid; grid-template-columns:repeat(2, 1fr); gap:8px; }
+  .opt { display:flex; align-items:stretch; background:var(--card); border:1px solid var(--line); border-radius:12px; overflow:hidden; }
+  .opt button.play { flex:1; text-align:left; background:none; border:0; color:var(--text); font:inherit; padding:9px 10px; cursor:pointer; }
+  .opt button.play b { font-family:'Russo One', sans-serif; font-weight:400; color:var(--gold); margin-right:6px; font-size:13px; }
+  .opt button.play span { font-size:14px; }
+  .opt button.play:active { background:#2a2050; }
+  .opt button.pick { width:42px; border:0; border-left:1px solid var(--line); background:none; color:var(--muted); font-size:18px; cursor:pointer; }
+  .opt.chosen { border-color:var(--gold); box-shadow:0 0 0 1px rgba(255,213,74,.35); }
+  .opt.chosen button.pick { color:#1a1300; background:var(--gold); }
+  .opt.playing { background:#2a2050; }
+  #picks { position:fixed; left:0; right:0; bottom:0; background:rgba(19,11,38,.96); border-top:1px solid var(--line);
+    padding:10px 14px calc(10px + env(safe-area-inset-bottom)); }
+  #picks .in { max-width:560px; margin:0 auto; display:flex; gap:10px; align-items:center; }
+  #pickText { flex:1; font-size:13px; color:var(--muted); line-height:1.35; }
+  #copyBtn { background:var(--gold); color:#1a1300; border:0; border-radius:10px; font:inherit; padding:9px 14px; cursor:pointer; }
+  #soundOn { display:block; width:100%; margin:10px 0; padding:12px; border-radius:12px; border:1px solid var(--gold); background:#2a2050;
+    color:var(--gold); font:inherit; font-size:16px; cursor:pointer; }
+  a { color:#8fd3ff; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Sound audition</h1>
+  <p class="note">Tap a sound to hear it. Tap ★ to pick one for each slot; your picks collect at the bottom, ready to copy and send back. Sounds play through the same engine and volume as the game. Turn the ringer/silent switch off on iPhone. Deep booms lose most of their bass on a phone speaker, so try headphones for the Doom Orb.</p>
+  <button id="soundOn">Tap here first to switch sound on</button>
+  <div id="sections"></div>
+  <p class="note"><a href="./">← Back to the game</a></p>
+</main>
+<div id="picks"><div class="in"><div id="pickText">No picks yet.</div><button id="copyBtn">Copy</button></div></div>
+<script>
+// ---------- the game's synth, plus a few extras for these sounds ----------
+let ac = null, master = null, noiseBuf = null, echoIn = null;
+function build() {
+  const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
+  ac = new AC();
+  const comp = ac.createDynamicsCompressor(); comp.threshold.value = -14; comp.ratio.value = 6;
+  master = ac.createGain(); master.gain.value = 0.55; master.connect(comp); comp.connect(ac.destination);
+  noiseBuf = ac.createBuffer(1, ac.sampleRate * 2, ac.sampleRate);
+  const d = noiseBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  // an echo for big sounds: a dark, fading repeat
+  echoIn = ac.createGain(); const dl = ac.createDelay(1), fb = ac.createGain(), lp = ac.createBiquadFilter();
+  dl.delayTime.value = 0.23; fb.gain.value = 0.42; lp.type = 'lowpass'; lp.frequency.value = 900;
+  echoIn.connect(dl); dl.connect(lp); lp.connect(fb); fb.connect(dl); lp.connect(master);
+}
+function unlock() {
+  if (!ac) build();
+  if (ac && ac.state !== 'running') ac.resume();
+}
+const out = (g, o) => { g.connect(master); if (o.echo) g.connect(echoIn); };
+function env(g, t0, vol, attack, dur) {
+  g.gain.setValueAtTime(0.0001, t0);
+  g.gain.exponentialRampToValueAtTime(Math.max(0.0002, vol), t0 + attack);
+  g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+}
+let shaperCurve = null;
+function shaper() {
+  const s = ac.createWaveShaper();
+  if (!shaperCurve) { shaperCurve = new Float32Array(1024); for (let i = 0; i < 1024; i++) { const x = i / 511.5 - 1; shaperCurve[i] = Math.tanh(x * 6); } }
+  s.curve = shaperCurve; return s;
+}
+function tone(f, dur, o = {}) {
+  const { type = 'sine', vol = 0.15, f2, when = 0, attack = 0.005, vib = 0, vibRate = 7, glide } = o;
+  const t0 = ac.currentTime + when, osc = ac.createOscillator(), g = ac.createGain();
+  osc.type = type; osc.frequency.setValueAtTime(f, t0);
+  if (glide) for (const [t, fr] of glide) osc.frequency.exponentialRampToValueAtTime(fr, t0 + t);
+  else if (f2) osc.frequency.exponentialRampToValueAtTime(f2, t0 + dur);
+  if (vib) { const l = ac.createOscillator(), lg = ac.createGain(); l.frequency.value = vibRate; lg.gain.value = vib; l.connect(lg); lg.connect(osc.frequency); l.start(t0); l.stop(t0 + dur + 0.05); }
+  env(g, t0, vol, attack, dur);
+  let node = osc;
+  if (o.drive) { const s = shaper(); osc.connect(s); node = s; }
+  node.connect(g); out(g, o);
+  osc.start(t0); osc.stop(t0 + dur + 0.05);
+}
+function noise(dur, o = {}) {
+  const { vol = 0.1, f = 1000, f2, q = 1, type = 'bandpass', when = 0, attack = 0.003 } = o;
+  const t0 = ac.currentTime + when, s = ac.createBufferSource(), fl = ac.createBiquadFilter(), g = ac.createGain();
+  s.buffer = noiseBuf; s.loop = true; s.playbackRate.value = o.rate || (0.8 + Math.random() * 0.4);
+  fl.type = type; fl.Q.value = q; fl.frequency.setValueAtTime(f, t0);
+  if (f2) fl.frequency.exponentialRampToValueAtTime(f2, t0 + dur);
+  env(g, t0, vol, attack, dur);
+  let node = fl;
+  s.connect(fl);
+  if (o.drive) { const sh = shaper(); fl.connect(sh); node = sh; }
+  node.connect(g); out(g, o);
+  s.start(t0, Math.random() * 0.5); s.stop(t0 + dur + 0.05);
+}
+function crackle(dur, { vol = 0.3, f = 2500, q = 0.8, when = 0, density = 160, hpf = 900, rate = 1 } = {}) {
+  const t0 = ac.currentTime + when, s = ac.createBufferSource(), hp = ac.createBiquadFilter(), bp = ac.createBiquadFilter(), g = ac.createGain();
+  s.buffer = noiseBuf; s.loop = true; s.playbackRate.value = rate * (0.9 + Math.random() * 0.3);
+  hp.type = 'highpass'; hp.frequency.value = hpf;
+  bp.type = 'peaking'; bp.frequency.value = f; bp.Q.value = q; bp.gain.value = 10;
+  g.gain.setValueAtTime(0, t0);
+  let t = t0;
+  while (t < t0 + dur) {
+    const fade = 1 - (t - t0) / dur, v = vol * (0.25 + Math.random() * 0.75) * (0.3 + 0.7 * fade);
+    g.gain.setValueAtTime(v, t);
+    g.gain.exponentialRampToValueAtTime(0.0005, t + 0.003 + Math.random() * 0.012);
+    t += -Math.log(1 - Math.random()) / density + 0.002;
+  }
+  g.gain.setValueAtTime(0, t0 + dur + 0.01);
+  s.connect(hp); hp.connect(bp); bp.connect(g); g.connect(master);
+  s.start(t0, Math.random() * 0.5); s.stop(t0 + dur + 0.05);
+}
+const notes = (fs, step, opt) => fs.forEach((f, i) => tone(f, opt.dur || 0.14, { ...opt, when: (opt.when || 0) + i * step }));
+// a voice: a buzzy source through a moving "mouth" filter, for meows
+function voice(dur, { pitch, mouth, vol = 0.1, when = 0, q = 5, vib = 0, vibRate = 6, type = 'sawtooth', attack = 0.03 }) {
+  const t0 = ac.currentTime + when, o = ac.createOscillator(), bp = ac.createBiquadFilter(), lp = ac.createBiquadFilter(), g = ac.createGain();
+  o.type = type; o.frequency.setValueAtTime(pitch[0][1], t0);
+  for (const [t, f] of pitch.slice(1)) o.frequency.exponentialRampToValueAtTime(f, t0 + t * dur);
+  bp.type = 'bandpass'; bp.Q.value = q; bp.frequency.setValueAtTime(mouth[0][1], t0);
+  for (const [t, f] of mouth.slice(1)) bp.frequency.exponentialRampToValueAtTime(f, t0 + t * dur);
+  lp.type = 'lowpass'; lp.frequency.value = 3500;
+  if (vib) { const l = ac.createOscillator(), lg = ac.createGain(); l.frequency.value = vibRate; lg.gain.value = vib; l.connect(lg); lg.connect(o.frequency); l.start(t0); l.stop(t0 + dur + 0.05); }
+  env(g, t0, vol * 5, attack, dur);
+  o.connect(bp); bp.connect(lp); lp.connect(g); g.connect(master);
+  o.start(t0); o.stop(t0 + dur + 0.05);
+}
+// a purr: low rumbling noise pulsing about 25 times a second
+function purr(dur, { vol = 0.25, when = 0, rate = 24, f = 160 } = {}) {
+  const t0 = ac.currentTime + when, s = ac.createBufferSource(), lp = ac.createBiquadFilter(), am = ac.createGain(), g = ac.createGain();
+  const l = ac.createOscillator(), lg = ac.createGain();
+  s.buffer = noiseBuf; s.loop = true; lp.type = 'lowpass'; lp.frequency.value = f; lp.Q.value = 2;
+  am.gain.value = 0.5; l.frequency.value = rate; lg.gain.value = 0.5; l.connect(lg); lg.connect(am.gain);
+  env(g, t0, vol, 0.15, dur);
+  s.connect(lp); lp.connect(am); am.connect(g); g.connect(master);
+  s.start(t0); s.stop(t0 + dur + 0.05); l.start(t0); l.stop(t0 + dur + 0.05);
+}
+const rnd = (a, b) => a + Math.random() * (b - a);
+
+// ---------- the candidates ----------
+const SOUNDS = [
+  { title: '🐱 Cat', slots: [
+    { name: 'Entry', note: 'When the cat drops out of its block and lands.', key: 'C-in', list: [
+      ['Current meow', () => { tone(620, 0.12, { f2: 900, type: 'sawtooth', vol: 0.05 }); tone(900, 0.3, { f2: 520, type: 'sawtooth', vol: 0.06, when: 0.1, vib: 25 }); tone(450, 0.3, { f2: 300, vol: 0.06, when: 0.1 }); }],
+      ['Mrrp? (chirrup)', () => { voice(0.28, { pitch: [[0, 380], [0.5, 520], [1, 720]], mouth: [[0, 700], [1, 1600]], vib: 40, vibRate: 28, vol: 0.12 }); }],
+      ['Long meeow', () => { voice(0.7, { pitch: [[0, 520], [0.3, 760], [1, 480]], mouth: [[0, 600], [0.35, 1900], [1, 700]], vib: 12, vol: 0.12 }); }],
+      ['Kitten mew', () => { voice(0.32, { pitch: [[0, 1000], [0.4, 1350], [1, 900]], mouth: [[0, 1400], [0.5, 2600], [1, 1500]], vol: 0.1, q: 4 }); }],
+      ['Excited double meow', () => { voice(0.22, { pitch: [[0, 650], [1, 820]], mouth: [[0, 900], [1, 2000]], vol: 0.11 }); voice(0.4, { pitch: [[0, 700], [0.3, 900], [1, 560]], mouth: [[0, 800], [0.35, 2100], [1, 800]], vol: 0.12, when: 0.26, vib: 15 }); }],
+      ['Thump, then mrrrow', () => { noise(0.12, { f: 350, type: 'lowpass', vol: 0.3 }); voice(0.55, { pitch: [[0, 420], [0.4, 600], [1, 400]], mouth: [[0, 500], [0.4, 1500], [1, 600]], vib: 30, vibRate: 22, vol: 0.12, when: 0.12 }); }],
+    ] },
+    { name: 'Exit', note: 'When the cat\'s turns run out and it leaves.', key: 'C-out', list: [
+      ['Sleepy yawn', () => { voice(0.9, { pitch: [[0, 560], [0.2, 640], [1, 300]], mouth: [[0, 900], [0.25, 1700], [1, 450]], vol: 0.11, attack: 0.08 }); }],
+      ['Little falling mrrp', () => { voice(0.3, { pitch: [[0, 700], [1, 420]], mouth: [[0, 1800], [1, 700]], vib: 35, vibRate: 26, vol: 0.11 }); }],
+      ['Paws scampering off', () => { for (let i = 0; i < 7; i++) noise(0.05, { f: 600, type: 'lowpass', vol: 0.22 * (1 - i / 9), when: i * (0.11 - i * 0.008) }); tone(900, 0.35, { f2: 300, type: 'triangle', vol: 0.04, when: 0.15 }); }],
+      ['Collar bell fading away', () => { for (let i = 0; i < 6; i++) { const f = rnd(2600, 3300); tone(f, 0.25, { type: 'triangle', vol: 0.06 * (1 - i / 7), when: i * 0.13 + rnd(0, 0.04) }); tone(f * 1.5, 0.15, { vol: 0.02 * (1 - i / 7), when: i * 0.13 }); } }],
+      ['Grumpy mrowl', () => { voice(0.6, { pitch: [[0, 300], [0.4, 380], [1, 220]], mouth: [[0, 500], [0.4, 1200], [1, 450]], vib: 25, vibRate: 18, vol: 0.13 }); }],
+      ['Hiss and huff', () => { noise(0.6, { f: 3500, type: 'highpass', vol: 0.12, attack: 0.15 }); noise(0.12, { f: 400, type: 'lowpass', vol: 0.2, when: 0.62 }); }],
+    ] },
+    { name: 'Now and then', note: 'An occasional sound while the cat is on the floor.', key: 'C-idle', list: [
+      ['Purr', () => purr(1.4, { vol: 0.45 })],
+      ['Soft mew', () => voice(0.3, { pitch: [[0, 800], [0.4, 950], [1, 700]], mouth: [[0, 1200], [0.5, 2000], [1, 1100]], vol: 0.1 })],
+      ['Chattering at a ball', () => { for (let i = 0; i < 6; i++) voice(0.06, { pitch: [[0, 1100], [1, 1300]], mouth: [[0, 2200], [1, 2600]], vol: 0.08, q: 3, when: i * 0.085, attack: 0.005 }); }],
+      ['Collar bell jingle', () => { for (let i = 0; i < 3; i++) tone(rnd(2700, 3200), 0.2, { type: 'triangle', vol: 0.05, when: i * 0.07 }); }],
+      ['Trill', () => voice(0.35, { pitch: [[0, 500], [0.5, 650], [1, 560]], mouth: [[0, 1000], [1, 1500]], vib: 60, vibRate: 30, vol: 0.1 })],
+      ['Purr, then mew', () => { purr(0.9, { vol: 0.4 }); voice(0.3, { pitch: [[0, 750], [0.4, 900], [1, 650]], mouth: [[0, 1100], [0.5, 1900], [1, 1000]], vol: 0.07, when: 0.85 }); }],
+    ] },
+  ] },
+  { title: '🛸 Spaceship', slots: [
+    { name: 'Entry', note: 'When the UFO flies in.', key: 'U-in', list: [
+      ['Current', () => { tone(420, 0.9, { f2: 900, vol: 0.09, vib: 30, attack: 0.08 }); tone(900, 0.6, { f2: 520, vol: 0.07, vib: 30, when: 0.8 }); }],
+      ['Theremin swoop', () => tone(300, 1.4, { glide: [[0.6, 1200], [1.4, 700]], vol: 0.12, vib: 40, vibRate: 5, attack: 0.15 })],
+      ['Landing wee-ooo', () => { for (let i = 0; i < 2; i++) { tone(500, 0.35, { f2: 1100, vol: 0.08, when: i * 0.5 }); tone(1100, 0.15, { f2: 700, vol: 0.06, when: i * 0.5 + 0.35 }); } noise(1, { f: 400, f2: 1600, q: 2, vol: 0.05 }); }],
+      ['Power-up hum', () => { tone(50, 1.3, { f2: 110, type: 'sawtooth', vol: 0.1, attack: 0.3 }); tone(800, 1.1, { f2: 1800, vol: 0.03, vib: 60, vibRate: 11, when: 0.3, attack: 0.3 }); }],
+      ['Arcade arrival', () => notes([262, 330, 392, 523, 392, 523, 659, 784], 0.07, { type: 'square', vol: 0.05, dur: 0.08 })],
+      ['Warp in', () => { tone(2400, 0.6, { f2: 300, vol: 0.08 }); tone(2430, 0.6, { f2: 310, vol: 0.08 }); noise(0.6, { f: 4000, f2: 300, q: 3, vol: 0.06 }); tone(300, 0.5, { vol: 0.06, vib: 25, when: 0.55 }); }],
+    ] },
+    { name: 'Exit', note: 'When the UFO flies away (its turns run out, or it is shot down).', key: 'U-out', list: [
+      ['Fade back up', () => tone(900, 0.9, { f2: 220, vol: 0.16, vib: 30 })],
+      ['Zoom away', () => { tone(500, 0.7, { f2: 3200, vol: 0.14, attack: 0.02 }); noise(0.6, { f: 800, f2: 5000, q: 2, vol: 0.14 }); }],
+      ['Teleport sparkle', () => { notes([2093, 1760, 1568, 1319, 1047, 880], 0.05, { vol: 0.05, dur: 0.2 }); noise(0.5, { f: 7000, type: 'highpass', vol: 0.04 }); }],
+      ['Warp jump', () => { tone(90, 0.5, { f2: 30, type: 'sawtooth', vol: 0.12 }); tone(200, 0.3, { f2: 5000, vol: 0.06, when: 0.15 }); }],
+      ['Arcade departure', () => notes([784, 659, 523, 392, 330, 262], 0.06, { type: 'square', vol: 0.05, dur: 0.07 })],
+      ['Theremin wave goodbye', () => tone(700, 1.2, { glide: [[0.4, 500], [1.2, 1600]], vol: 0.1, vib: 70, vibRate: 6 })],
+    ] },
+    { name: 'Now and then', note: 'An occasional sound while the UFO hovers.', key: 'U-idle', list: [
+      ['Beep-boop chatter', () => { for (let i = 0; i < 6; i++) tone(rnd(500, 1500), 0.06, { type: 'square', vol: 0.06, when: i * 0.08 }); }],
+      ['Radio bleeps', () => { for (let i = 0; i < 3; i++) tone(1800, 0.05, { vol: 0.05, when: i * 0.12 }); tone(1200, 0.12, { vol: 0.04, when: 0.4 }); }],
+      ['Wobbly warble', () => tone(520, 0.7, { vol: 0.13, vib: 120, vibRate: 9 })],
+      ['Scanning sweep', () => tone(400, 1, { glide: [[0.5, 1300], [1, 400]], vol: 0.12 })],
+      ['Computer babble', () => { for (let i = 0; i < 12; i++) tone([440, 660, 880, 990, 1320][Math.random() * 5 | 0], 0.035, { type: 'square', vol: 0.05, when: i * 0.045 }); }],
+      ['Alien laugh', () => { for (let i = 0; i < 4; i++) tone(900 - i * 80, 0.09, { f2: 700 - i * 80, type: 'sawtooth', vol: 0.07, vib: 50, vibRate: 30, when: i * 0.11 }); }],
+    ] },
+  ] },
+  { title: '🌑 Doom Orb', slots: [
+    { name: 'Final explosion', note: 'The big blast when the orb is destroyed and the board clears.', key: 'D-end', list: [
+      ['Current', () => { noise(0.09, { f: 1800, type: 'highpass', vol: 0.55, attack: 0.001 }); noise(1.3, { f: 6000, f2: 120, type: 'lowpass', q: 0.7, vol: 0.9, attack: 0.002 }); noise(1.6, { f: 260, f2: 60, type: 'lowpass', vol: 0.5, attack: 0.02 }); crackle(0.9, { vol: 0.22, f: 1500, density: 70, when: 0.06 }); tone(90, 0.25, { f2: 40, vol: 0.28 }); }],
+      ['Deep boom', () => { noise(0.08, { f: 1200, type: 'highpass', vol: 0.4, attack: 0.001 }); tone(75, 2.6, { f2: 22, vol: 0.6, attack: 0.005 }); tone(150, 1.2, { f2: 45, type: 'triangle', vol: 0.25 }); noise(3, { f: 500, f2: 40, type: 'lowpass', vol: 0.8, attack: 0.01 }); }],
+      ['Thunder roll', () => { noise(3.5, { f: 900, f2: 50, type: 'lowpass', vol: 0.6, drive: true, attack: 0.005 }); tone(60, 2, { f2: 25, vol: 0.5 }); [0.6, 1.3, 2.1].forEach((w, i) => noise(1.2, { f: 300, f2: 50, type: 'lowpass', vol: 0.45 - i * 0.1, when: w, attack: 0.08 })); }],
+      ['Three blasts, then the big one', () => { [[0, 0.4, 140], [0.35, 0.5, 110], [0.75, 0.6, 85]].forEach(([w, v, f]) => { noise(0.5, { f: 3000, f2: 150, type: 'lowpass', vol: v, when: w }); tone(f, 0.4, { f2: f / 2.5, vol: v * 0.6, when: w }); }); noise(0.1, { f: 1500, type: 'highpass', vol: 0.5, when: 1.25, attack: 0.001 }); tone(70, 2.6, { f2: 22, vol: 0.6, when: 1.25 }); noise(3, { f: 1500, f2: 40, type: 'lowpass', vol: 0.9, when: 1.25, drive: true }); crackle(1.5, { vol: 0.2, f: 1200, density: 50, when: 1.35 }); }],
+      ['Implode, then boom', () => { noise(0.9, { f: 200, f2: 4000, q: 1.5, vol: 0.4, attack: 0.85 }); tone(400, 0.9, { f2: 1600, vol: 0.06, attack: 0.85 }); noise(0.1, { f: 1500, type: 'highpass', vol: 0.55, when: 0.92, attack: 0.001 }); tone(80, 2.4, { f2: 24, vol: 0.6, when: 0.92 }); noise(2.8, { f: 2500, f2: 45, type: 'lowpass', vol: 0.9, when: 0.92, echo: true }); }],
+      ['Cinematic with echo', () => { noise(0.1, { f: 1500, type: 'highpass', vol: 0.5, attack: 0.001, echo: true }); tone(110, 2.8, { f2: 28, type: 'triangle', vol: 0.55, drive: true }); tone(55, 3, { f2: 20, vol: 0.5 }); noise(3.2, { f: 3000, f2: 50, type: 'lowpass', vol: 0.8, echo: true }); crackle(2.2, { vol: 0.18, f: 900, density: 40, hpf: 300, when: 0.2 }); }],
+    ] },
+    { name: 'Chain of explosions', note: 'The smaller blasts that ripple over the orb for about 1.5 seconds before the big one. Each plays a few times.', key: 'D-chain', list: [
+      ['Current', () => { for (let i = 0; i < 6; i++) { const w = i * 0.12; noise(0.09, { f: 1800, type: 'highpass', vol: 0.4, when: w, attack: 0.001 }); noise(0.9, { f: 6000, f2: 120, type: 'lowpass', q: 0.7, vol: 0.5, when: w }); tone(90, 0.25, { f2: 40, vol: 0.2, when: w }); } }],
+      ['Deep thuds', () => { for (let i = 0; i < 6; i++) { const w = i * 0.12 + rnd(0, 0.04); tone(rnd(70, 100), 0.4, { f2: 30, vol: 0.4, when: w }); noise(0.5, { f: 700, f2: 80, type: 'lowpass', vol: 0.5, when: w }); } }],
+      ['Crunchy blasts', () => { for (let i = 0; i < 6; i++) { const w = i * 0.12; noise(0.5, { f: 2500, f2: 100, type: 'lowpass', vol: 0.4, drive: true, when: w }); tone(80, 0.3, { f2: 35, vol: 0.3, when: w }); } }],
+      ['Rumbling build-up', () => { noise(1.5, { f: 100, f2: 600, type: 'lowpass', vol: 0.5, attack: 1.2 }); for (let i = 0; i < 8; i++) { const w = i * 0.18; tone(rnd(60, 90), 0.35, { f2: 30, vol: 0.2 + i * 0.04, when: w }); noise(0.3, { f: 1500, f2: 150, type: 'lowpass', vol: 0.2 + i * 0.04, when: w }); } }],
+    ] },
+  ] },
+];
+
+// ---------- page ----------
+const picks = JSON.parse(localStorage.getItem('bounceblocks.soundPicks') || '{}');
+const root = document.getElementById('sections');
+for (const sec of SOUNDS) {
+  const h = document.createElement('h2'); h.textContent = sec.title; root.appendChild(h);
+  for (const slot of sec.slots) {
+    const h3 = document.createElement('h3'); h3.textContent = slot.name; root.appendChild(h3);
+    const p = document.createElement('p'); p.className = 'note'; p.textContent = slot.note; root.appendChild(p);
+    const grid = document.createElement('div'); grid.className = 'grid'; root.appendChild(grid);
+    slot.list.forEach(([label, fn], i) => {
+      const code = `${slot.key}-${i + 1}`;
+      const el = document.createElement('div'); el.className = 'opt'; el.dataset.code = code; el.dataset.slot = slot.key;
+      el.innerHTML = `<button class="play"><b>${code}</b><span>${label}</span></button><button class="pick" aria-label="Pick ${code}">★</button>`;
+      el.querySelector('.play').onclick = () => {
+        unlock(); if (!ac) return;
+        const go = () => { fn(); el.classList.add('playing'); setTimeout(() => el.classList.remove('playing'), 300); };
+        ac.state === 'running' ? go() : ac.resume().then(go);
+      };
+      el.querySelector('.pick').onclick = () => {
+        picks[slot.key] = picks[slot.key] === code ? undefined : code;
+        localStorage.setItem('bounceblocks.soundPicks', JSON.stringify(picks));
+        showPicks();
+      };
+      grid.appendChild(el);
+    });
+  }
+}
+const slotName = {};
+for (const sec of SOUNDS) for (const s of sec.slots) slotName[s.key] = sec.title.replace(/^\S+\s/, '') + ' ' + s.name.toLowerCase();
+function pickSummary() { return Object.keys(slotName).filter(k => picks[k]).map(k => `${slotName[k]}: ${picks[k]}`).join(', '); }
+function showPicks() {
+  for (const el of document.querySelectorAll('.opt')) el.classList.toggle('chosen', picks[el.dataset.slot] === el.dataset.code);
+  document.getElementById('pickText').textContent = pickSummary() || 'No picks yet.';
+}
+showPicks();
+document.getElementById('soundOn').onclick = e => { unlock(); e.target.textContent = 'Sound is on'; tone(880, 0.12, { vol: 0.08 }); };
+document.getElementById('copyBtn').onclick = async e => {
+  const t = 'Sound picks: ' + (pickSummary() || 'none');
+  try { await navigator.clipboard.writeText(t); e.target.textContent = 'Copied'; }
+  catch (err) { prompt('Copy this:', t); }
+  setTimeout(() => e.target.textContent = 'Copy', 1500);
+};
+</script>
+</body>
+</html>
