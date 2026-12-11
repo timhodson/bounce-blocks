@@ -1083,9 +1083,9 @@ function missileBlast(o, b) {
 }
 
 // ---------- scenes ----------
-// From level 100, and every 50 levels after, a scene takes over for a few turns: one picked at random,
+// Every 50 levels, from level 50, a scene takes over for a few turns: one picked at random,
 // never the same one twice running.
-const SCENE_FROM = 100, SCENE_EVERY = 50, SCENES = ['fever', 'beanstalk', 'moon'];
+const SCENE_FROM = 50, SCENE_EVERY = 50, SCENES = ['fever', 'beanstalk', 'moon'];
 function maybeStartScene() {
   if (S.fever || S.scene || S.level < SCENE_FROM || (S.level - SCENE_FROM) % SCENE_EVERY !== 0) return;
   const pool = SCENES.filter(k => k !== S.lastScene);
@@ -2522,7 +2522,7 @@ function drawCat(time) {
 }
 
 // ---------- Flamingo Fever ----------
-// From level 100, and every 50 levels after, flamingos take over for 5 turns. Pink ledges appear for them
+// In a flamingo scene, flamingos take over for 5 turns. Pink ledges appear for them
 // to strut along. A ball that hits a flamingo's head is eaten and (unless it was a bonus ball) lost for good.
 // Body hits wear it down; chase it off and it coughs up everything it ate. Their eggs hatch into more
 // flamingos after 2 turns unless a ball cracks them first (+3 balls).
