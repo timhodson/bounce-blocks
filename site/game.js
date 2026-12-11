@@ -164,7 +164,7 @@ function spawnRow() {
   }
   // spore block: buds into a colony the first time it is hit
   const fresh = S.blocks.filter(b => b.r === 0);
-  if (L >= 12 && !S.chain && !S.blocks.some(b => b.spore) && fresh.length && chance(0.12)) {
+  if (L >= 12 && !S.chain && !S.blocks.some(b => b.spore) && fresh.length && chance(0.05)) {
     const b = fresh[rnd(fresh.length)];
     delete b.bomb; delete b.bv; delete b.robot; delete b.cat; delete b.penguin; delete b.seed; b.shape = 'sq'; delete b.o; delete b.poly; b.spore = true;
   }
@@ -598,13 +598,26 @@ function colonyLoss(b) {
 function chainReaction(b) {
   S.chain = null; gooPulses = []; st('chains');
   Sound.play('chain');
-  banner = { t: 0, life: 2.4, title: 'CHAIN REACTION!', sub: 'Goo bursts from block to block', hue: 95 };
-  shake = 0.2;
-  burst(b.c + 0.5, b.r + 0.5, GOO, 30);
-  chainFx.push({ x: b.c + 0.5, y: b.r + 0.5, left: 10 + S.level / 10 | 0, dmg: 2 * S.level, t: 0.15, last: null, arcs: [] });
+  banner = { t: 0, life: 2.4, title: 'CHAIN REACTION!', sub: 'Goo splashes the blocks nearby', hue: 95 };
+  shake = 0.15;
+  const x = b.c + 0.5, y = b.r + 0.5;
+  burst(x, y, GOO, 30);
+  // globs land on the blocks within two cells and take a fifth off each one's number
+  const near = S.blocks.filter(o => Math.hypot(o.c + 0.5 - x, o.r + 0.5 - y) <= 2.3).sort(() => Math.random() - 0.5);
+  chainFx.push({ x, y, splash: near, left: near.length, t: 0.12, last: null, arcs: [] });
 }
 // one jump: arc to the nearest live block (not the one just hit) and damage it
 function chainJump(fx) {
+  if (fx.splash) {   // a goo splash: every glob flies out from the same spot
+    fx.left--;
+    const o = fx.splash.shift();
+    if (!o || !S.blocks.includes(o)) return;
+    const x = o.c + 0.5, y = o.r + 0.5;
+    fx.arcs.push({ x0: fx.x, y0: fx.y, x1: x, y1: y, t: 0.35, seed: 0 });
+    Sound.play('gloop'); burst(x, y, GOO, 8);
+    damage(o, Math.max(1, Math.ceil(o.hp * 0.2)));
+    return;
+  }
   let best = null, bd = 1e9;
   for (const o of S.blocks) {
     if (o === fx.last) continue;
@@ -622,7 +635,7 @@ function chainJump(fx) {
 }
 function updateChainFx(dt) {
   for (const fx of chainFx) {
-    if (fx.left > 0 && (fx.t -= dt) <= 0) { fx.t += 0.09; chainJump(fx); }
+    if (fx.left > 0 && (fx.t -= dt) <= 0) { fx.t += fx.splash ? 0.06 : 0.09; chainJump(fx); }
     fx.arcs = fx.arcs.filter(a => (a.t -= dt) > 0);
   }
   chainFx = chainFx.filter(fx => fx.left > 0 || fx.arcs.length);
@@ -1784,7 +1797,7 @@ function drawMoon(time) {
 // waddle after the balls coming back down. A caught ball is either thrown back up into play as a
 // snowball or packed into an ice brick for their igloo. Once the igloo is finished, a returning ball
 // that hits it sets off a snowsplash: 1 Double barrel, and the penguins start building again.
-const PENG_TURNS = 5, IGLOO_BRICKS = 6, IGLOO_R = 0.88, PENG_SCALE = 1.5;
+const PENG_TURNS = 5, IGLOO_HITS = 3, IGLOO_BRICKS = 6, IGLOO_R = 0.88, PENG_SCALE = 1.5;
 // the igloo and the cat's wool sit a little further back than the floor the animals walk on
 const BACK = FLOOR - 0.14;
 function spawnPenguins(b) {
@@ -1826,8 +1839,17 @@ function throwSnowball(k) {
 function iglooHit(o) {
   const p = S.peng; if (!p || !iglooDone(p) || o.vy <= 0 || o.dead) return;
   const ig = p.igloo, dx = o.x - ig.x, dy = o.y - BACK;
-  if (dy > 0 || Math.hypot(dx, dy) > IGLOO_R + R) return;
-  ig.built = 0; ig.wob = 0;
+  if (dy > 0 || Math.hypot(dx, dy) > IGLOO_R + R || o.igloo) return;
+  o.igloo = true;   // each ball counts once
+  ig.hits = (ig.hits || 0) + 1;
+  if (ig.hits < IGLOO_HITS) {
+    ig.wob = 0.25; Sound.play('brick');
+    burst(o.x, o.y, '#e8f6ff', 10);
+    const left = IGLOO_HITS - ig.hits;
+    floatText(ig.x, BACK - IGLOO_R - 0.2, left === 1 ? '1 more hit!' : left + ' more hits', '#bfe6ff');
+    return;
+  }
+  ig.built = 0; ig.wob = 0; ig.hits = 0;
   S.barrels = (S.barrels || 0) + 1; st('splashes');
   for (let k = 0; k < 4; k++) burst(ig.x + (Math.random() - 0.5) * 0.8, FLOOR - 0.3 - Math.random() * 0.3, k % 2 ? '#ffffff' : '#9fdcff', 22);
   flashes.push({ c: ig.x - 1, r: FLOOR - 1.2, w: 2, h: 1.2, color: '200,235,255', t: 0.4 });
@@ -1946,6 +1968,14 @@ function drawIgloo(p, time) {
     g.addColorStop(0, '#ffffff'); g.addColorStop(1, '#bfe2f7');
     ctx.fillStyle = g; ctx.fill();
     ctx.strokeStyle = '#8cc4e6'; ctx.lineWidth = 0.02; ctx.stroke();
+  }
+  if (done && ig.hits) {
+    // cracks from each hit so far
+    ctx.strokeStyle = '#5d8fb3'; ctx.lineWidth = 0.025; ctx.lineJoin = 'round';
+    const cracks = [[[-0.2, -0.75], [-0.28, -0.55], [-0.18, -0.42], [-0.3, -0.25]], [[0.25, -0.8], [0.18, -0.6], [0.32, -0.48], [0.26, -0.3], [0.4, -0.18]]];
+    for (let c = 0; c < Math.min(ig.hits, cracks.length); c++) {
+      ctx.beginPath(); cracks[c].forEach(([cx, cy], k) => k ? ctx.lineTo(cx * IGLOO_R, cy * IGLOO_R) : ctx.moveTo(cx * IGLOO_R, cy * IGLOO_R)); ctx.stroke();
+    }
   }
   if (done) {
     // doorway, and a glow to show it can be hit
