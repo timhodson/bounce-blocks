@@ -847,7 +847,8 @@ function robotLand(rb) {
   if (b) {
     b.squash = 0.25; rb.left--; Sound.play('stomp');
     burst(rb.c + 0.5, rb.r + 0.2, '#cfd8e6', 8);
-    damage(b, rb.power);
+    // takes away 30% of the block's number; a block down to 20 or less is crushed outright
+    damage(b, b.hp <= 20 ? b.hp : Math.ceil(b.hp * 0.3));
   }
   rb.hop = null; rb.cd = 0.18;
 }
