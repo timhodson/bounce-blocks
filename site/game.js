@@ -1415,8 +1415,10 @@ function drawBeanShape(x, y, s, rot) {
 const MOON_R = 1.42, SLOT_HALF = 0.19, MOON_ENTRY = 1.8, MOON_BOOM = 1.5;
 let moonEntry = null, moonBoom = null;
 function moon() { const sc = S.scene; return sc && sc.kind === 'moon' ? sc : null; }
+// it sits half a block in from the wall, so a slot on the wall side can still be reached
+const MOON_IN = 0.42;
 function moonCentre(m) {
-  let x = m.c0 + 1.5;
+  let x = m.c0 + 1.5 + m.side * MOON_IN;
   if (moonEntry) { const e = Math.min(1, moonEntry.t / MOON_ENTRY), k = 1 - Math.pow(1 - e, 3); x += (1 - k) * -m.side * 4.6; }
   return [x, m.r0 + 1.5];
 }
@@ -1432,10 +1434,11 @@ function startMoon() {
   S.lastSlot = slot;
   S.scene = { kind: 'moon', c0, r0, side, slot, seed: 1 + (Math.random() * 1e6 | 0) };   // seed: a different surface each time
   // whatever sits where the orb is heading gets shot out of the way by its death ray as it rolls in
-  const inWay = (c, r) => c >= c0 && c < c0 + 3 && r >= r0 && r < r0 + 3;
+  const lo = side > 0 ? c0 : c0 - 1;            // its edge pokes into a fourth column
+  const inWay = (c, r) => c >= lo && c < lo + 4 && r >= r0 && r < r0 + 3;
   const targets = S.blocks.filter(b => inWay(b.c, b.r));
   S.items = S.items.filter(it => !inWay(it.c, it.r));
-  for (const rb of S.robots || []) if (inWay(rb.c, rb.r)) rb.c = side > 0 ? c0 + 3 : c0 - 1;
+  for (const rb of S.robots || []) if (inWay(rb.c, rb.r)) rb.c = side > 0 ? lo + 4 : lo - 1;
   rebuildMap();
   moonEntry = { t: 0, targets, fired: false, beams: [], cool: 0 };
   Sound.play('moon');
@@ -3743,7 +3746,7 @@ const HELP_ICONS = {
   zap: { ...helpItem('zapH'), tick: (w, t) => { w.items[0].kind = ['zapH', 'zapV', 'zapX'][Math.floor(t / 1500) % 3]; } },
   robot: helpBlock({ robot: 20 }), cat: helpBlock({ cat: true }), penguin: helpBlock({ penguin: true }), bomb: helpBlock({ bomb: 20, bv: 2 }), bean: helpBlock({ seed: true }),
   chain: helpBlock({ spore: true }),
-  orb: { view: 3.2, setup: () => ({ scene: { kind: 'moon', c0: 0.1, r0: 0.1, side: 1, slot: -Math.PI / 2, seed: 4242 } }) },
+  orb: { view: 3.2, setup: () => ({ scene: { kind: 'moon', c0: 0.1 - MOON_IN, r0: 0.1, side: 1, slot: -Math.PI / 2, seed: 4242 } }) },
   ufo: { view: 1.6, setup: () => ({ ufo: { x: 0.8, y: 0.55, turns: 0, t: 0 } }) },
   flamingo: {
     view: 1.25, setup: () => ({ fever: { ledges: [{ y: 1.17, c0: 0, c1: 0, grow: 1 }] },
