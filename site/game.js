@@ -350,8 +350,10 @@ const Sound = (() => {
     abduct: () => ready('abduct', 50) && tone(500, 0.2, { f2: 1600, vol: 0.07 }),
     robot: () => ready(null, 0, true) && notes([300, 450, 600, 900], 0.06, { type: 'square', vol: 0.05, dur: 0.05 }),
     hop: () => ready('hop', 60) && tone(320, 0.08, { f2: 640, type: 'square', vol: 0.035 }),
-    bud: () => (tone(170, 0.3, { f2: 80, vol: 0.25 }), noise(0.25, { f: 500, f2: 200, type: 'lowpass', vol: 0.18 }), tone(300, 0.14, { f2: 900, type: 'triangle', vol: 0.08, when: 0.12 }), tone(260, 0.12, { f2: 700, type: 'triangle', vol: 0.06, when: 0.22 })),
-    gloop: () => ready('gloop', 90) && (tone(140 + Math.random() * 60, 0.12, { f2: 420, vol: 0.14 }), noise(0.08, { f: 400, type: 'lowpass', vol: 0.06 })),
+    // bubbles rising as the spore bursts open
+    bud: () => { let w = 0; for (let i = 0; i < 7; i++) { tone((150 + Math.random() * 100) * (1 + i * 0.12), 0.08, { f2: 700 + i * 80, vol: 0.15, attack: 0.002, when: w }); w += 0.05 + Math.random() * 0.04; } },
+    gloop: () => ready('gloop', 90) && (noise(0.14, { f: 300, f2: 900, q: 8, vol: 0.4 }), tone(120, 0.1, { f2: 80, vol: 0.12 })),
+    splat: () => ready('splat', 40) && (noise(0.09, { f: 500 + Math.random() * 300, q: 3, vol: 0.4, attack: 0.001 }), tone(140 + Math.random() * 40, 0.07, { f2: 70, vol: 0.15 })),
     chain: () => { [523, 659, 784, 1047, 1319].forEach((f, k) => tone(f, 0.18, { type: 'square', vol: 0.09, when: k * 0.06 })); noise(0.5, { f: 3000, type: 'highpass', vol: 0.12 }); },
     fever: () => { notes([523, 659, 784, 659, 880, 1047], 0.09, { type: 'triangle', vol: 0.12, dur: 0.12 }); tone(262, 0.6, { type: 'sine', vol: 0.08 }); },
     squawk: () => ready('squawk', 90) && (tone(820 + Math.random() * 200, 0.13, { f2: 520, type: 'sawtooth', vol: 0.07, vib: 60 }), noise(0.08, { f: 1600, q: 3, vol: 0.05 })),
@@ -362,7 +364,11 @@ const Sound = (() => {
     reveal: () => ready('reveal', 100) && notes([988, 1319, 1976], 0.05, { type: 'triangle', vol: 0.1, dur: 0.1 }),
     pickup: () => { notes([784, 988, 1175, 1568], 0.06, { type: 'square', vol: 0.07, dur: 0.1 }); },
     rocket: () => ready('rocket', 50) && noise(0.35, { f: 600, f2: 2500, q: 1.2, vol: 0.12 }),
-    missile: () => ready('missile', 40, true) && (noise(0.08, { f: 2000, type: 'highpass', vol: 0.3, attack: 0.001 }), noise(0.5, { f: 3000, f2: 150, type: 'lowpass', vol: 0.45 }), tone(110, 0.25, { f2: 45, vol: 0.2 })),
+    rocketHit: () => ready('rocketHit', 45) && (noise(0.16, { f: 2200, f2: 600, q: 1.5, vol: 0.22 }), tone(300, 0.09, { f2: 120, vol: 0.18 })),
+    // two targeting beeps, then the blast
+    missile: () => ready('missile', 40, true) && (tone(1800, 0.04, { type: 'square', vol: 0.04 }), tone(1800, 0.04, { type: 'square', vol: 0.04, when: 0.07 }),
+      noise(0.06, { f: 3000, type: 'highpass', vol: 0.4, when: 0.14, attack: 0.001 }), noise(0.45, { f: 3000, f2: 150, type: 'lowpass', vol: 0.45, when: 0.14 }), tone(110, 0.25, { f2: 45, vol: 0.2, when: 0.14 })),
+    bomb: () => ready('bomb', 60, true) && (tone(220, 0.5, { f2: 40, type: 'square', vol: 0.12 }), noise(0.8, { f: 1500, f2: 80, type: 'lowpass', vol: 0.7 }), tone(60, 0.6, { f2: 30, vol: 0.4 })),
     // picked on the sound audition page
     catIn: () => ready(null, 0, true) && voice(0.28, { pitch: [[0, 380], [0.5, 520], [1, 720]], mouth: [[0, 700], [1, 1600]], vib: 40, vibRate: 28, vol: 0.12 }),
     catOut: () => ready(null, 0, true) && voice(0.9, { pitch: [[0, 560], [0.2, 640], [1, 300]], mouth: [[0, 900], [0.25, 1700], [1, 450]], vol: 0.11, attack: 0.08 }),
@@ -557,7 +563,7 @@ function destroy(b) {
   if (b.goo && S.chain && b.goo === S.chain.id) colonyLoss(b);
   if (S.blocks.length === 0 && mode === 'run' && !clearedThisTurn) boardCleared();
   burst(b.c + 0.5, b.r + 0.5, b.bomb ? '#ffb347' : colorFor(b), b.bomb ? 26 : 12);
-  Sound.play(b.bomb ? 'boom' : 'pop');
+  Sound.play(b.bomb ? 'bomb' : 'pop');
   maybeReveal(b);
   if (b.bomb) {
     // two-ring blast: the 8 neighbours take 3x the bomb's level, the ring beyond takes 1x
@@ -578,7 +584,7 @@ function destroy(b) {
 // taken from as many rows as there are. Hit any block in the colony and a blob of goo runs down the
 // strands and hits every other block in it as hard. Wipe out the whole colony for a chain reaction.
 const COLONY = 4, GOO = '#a6ff3d', GOO_DK = '#2f7a1f';
-let chainFx = [], floats = [], gooPulses = [];
+let chainFx = [], floats = [], gooPulses = [], gooSplats = [];
 function floatText(x, y, s, color) { floats.push({ x, y, s, color, t: 0, life: 1.1 }); }
 // saves from before colonies had numbered chain sets: drop them
 function oldChain() {
@@ -654,7 +660,8 @@ function chainJump(fx) {
     if (!o || !S.blocks.includes(o)) return;
     const x = o.c + 0.5, y = o.r + 0.5;
     fx.arcs.push({ x0: fx.x, y0: fx.y, x1: x, y1: y, t: 0.35, seed: 0 });
-    Sound.play('gloop'); burst(x, y, GOO, 8);
+    Sound.play('splat'); burst(x, y, GOO, 8);
+    gooSplats.push({ c: o.c, r: o.r, born: performance.now() / 1000, drips: [0.15, 0.5, 0.82].map(u => ({ u: u + (Math.random() - 0.5) * 0.12, d: 0.35 + Math.random() * 0.5 })) });
     damage(o, Math.max(1, Math.ceil(o.hp * 0.2)));
     return;
   }
@@ -2361,7 +2368,7 @@ function catPlay(o) {
   k.dir = Math.sign(o.x - k.x) || k.dir;
   if (k.held < 6 && chance(0.4)) {
     // pounce: a leap onto the ball, which it keeps
-    o.dead = true; k.held++; st('caught');
+    o.dead = true; k.held++; st('caught'); k.ballColor = o.color;
     k.state = 'pounce'; k.t = 0; k.px = k.x; k.tx = Math.max(0.4, Math.min(W - 0.4, o.x)); k.cool = 0.9;
     Sound.play('pounce');
     return true;
@@ -2397,25 +2404,39 @@ function updateCat(dt) {
     if (k.x < -1.5 || k.x > W + 1.5) S.cat = null;
     return;
   }
+  // a ball being patted along: it rolls and slows down
+  if (k.ball) {
+    const b = k.ball;
+    b.vx *= Math.pow(0.3, dt); b.x += b.vx * dt; b.rot += b.vx * dt / R;
+    if (b.x < R || b.x > W - R) { b.x = Math.max(R, Math.min(W - R, b.x)); b.vx = -b.vx * 0.4; }
+    if (k.wool && Math.abs(b.x - k.wool.x) < woolR(k.wool) * 0.8 + R) {   // into the pile it goes
+      k.ball = null; k.carry = false; k.wool.n = Math.min(WOOL_FULL, k.wool.n + 1); k.wool.wob = 0.3; st('wool');
+      Sound.play('pat'); burst(b.x, FLOOR - R, '#ffb3d9', 6);
+      if (k.wool.n === WOOL_FULL) { floatText(k.wool.x, FLOOR - 1, 'Tangled! Hit it!', '#ffb3d9'); Sound.play('meow'); }
+    }
+  }
   if (k.state === 'pounce') {
     const u = Math.min(1, k.t / 0.35), e = u * u * (3 - 2 * u); k.x = k.px + (k.tx - k.px) * e; k.vx = 0;
-    if (e >= 1) { k.state = 'walk'; k.t = 0; k.carry = !!k.wool; }   // off to add it to the wool pile
+    if (e >= 1) {   // it lets the ball go in front of it, to pat it along to the wool pile
+      k.state = 'walk'; k.t = 0; k.carry = !!k.wool;
+      if (k.wool) { const to = Math.sign(k.wool.x - k.x) || 1; k.ball = { x: Math.max(0.2, Math.min(W - 0.2, k.x + to * 0.35)), vx: 0, rot: 0, color: k.ballColor || '#fff' }; k.cool = 0.25; }
+    }
     return;
   }
   if (k.state === 'pat') { ease(0); k.x += k.vx * dt; if (k.t > 0.3) { k.state = 'walk'; k.t = 0; } return; }
   if (k.state === 'sit') { ease(0); k.x += k.vx * dt; if ((k.sitT -= dt) <= 0) { k.state = 'walk'; k.t = 0; } return; }
-  // carrying a caught ball: take it to the wool pile and tangle it in
-  if (k.carry && k.wool) {
-    const tx = besideSpot(k.wool.x, woolR(k.wool) + 0.2, k.x, 0.4), dx = tx - k.x;
-    if (Math.abs(dx) > 0.08) { k.dir = Math.sign(dx); let want = Math.sign(dx) * Math.min(1.8, Math.abs(dx) * 4); if (Math.abs(k.face - k.dir) > 0.6) want = 0; ease(want); k.x = Math.max(0.4, Math.min(W - 0.4, k.x + k.vx * dt)); return; }
-    k.dir = Math.sign(k.wool.x - k.x) || 1; ease(0);
-    if (Math.abs(k.face - k.dir) < 0.3) {
-      k.carry = false; k.wool.n = Math.min(WOOL_FULL, k.wool.n + 1); k.wool.wob = 0.3; st('wool');
+  // patting a caught ball along the floor to the wool pile
+  if (k.ball) {
+    const b = k.ball, to = Math.sign(k.wool.x - b.x) || 1, tx = Math.max(0.4, Math.min(W - 0.4, b.x - to * 0.42)), dx = tx - k.x;
+    if (Math.abs(dx) > 0.1) { k.dir = Math.sign(dx); let want = Math.sign(dx) * Math.min(2, Math.abs(dx) * 4); if (Math.abs(k.face - k.dir) > 0.6) want = 0; ease(want); k.x = Math.max(0.4, Math.min(W - 0.4, k.x + k.vx * dt)); return; }
+    k.dir = to; ease(0); k.x += k.vx * dt;
+    if (Math.abs(k.face - k.dir) < 0.3 && Math.abs(b.vx) < 0.5 && k.cool <= 0) {
+      b.vx = to * (2 + Math.random() * 0.8);
       k.state = 'pat'; k.t = 0; k.cool = 0.3; Sound.play('pat');
-      if (k.wool.n === WOOL_FULL) { floatText(k.wool.x, FLOOR - 1, 'Tangled! Hit it!', '#ffb3d9'); Sound.play('meow'); }
     }
     return;
   }
+  if (k.carry && k.wool) { k.carry = false; }   // from an old save: nothing to roll
   // walking: chase the nearest ball that is coming down, otherwise wander and now and then sit
   let tgt = null, bd = Infinity;
   if (mode === 'run') for (const o of balls) if (o.vy > 0 && o.y > FLOOR - 5) { const d = Math.abs(o.x - k.x) + (FLOOR - o.y) * 0.3; if (d < bd) { bd = d; tgt = o; } }
@@ -2440,7 +2461,7 @@ function updateCat(dt) {
 function catTurn() {
   const k = S.cat; if (!k) return;
   if (k.fall) { k.fall = null; }
-  if (k.carry && k.wool) { k.wool.n = Math.min(WOOL_FULL, k.wool.n + 1); k.carry = false; }
+  if (k.carry && k.wool) { k.wool.n = Math.min(WOOL_FULL, k.wool.n + 1); k.carry = false; k.ball = null; }
   if (k.leave) { S.cat = null; return; }
   if (--k.turns <= 0) {
     k.leave = true; k.dir = k.x < W / 2 ? -1 : 1; k.state = 'walk';
@@ -2502,8 +2523,18 @@ function drawWool(time) {
   ctx.beginPath(); ctx.moveTo(r * 0.7, r * 0.6); ctx.quadraticCurveTo(r + 0.15, r * 0.9 + Math.sin(time / 400) * 0.03, r + 0.3, r * (1 - wob) - 0.02); ctx.stroke();
   ctx.restore();
 }
+function drawCatBall(k) {
+  const b = k.ball; if (!b) return;
+  const y = FLOOR - R;
+  groundShadow(b.x, R * 1.2);
+  ctx.save(); ctx.translate(b.x, y); ctx.rotate(b.rot);
+  ctx.fillStyle = b.color && b.color !== '#fff' ? b.color : '#f3eefe'; ctx.beginPath(); ctx.arc(0, 0, R, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = 'rgba(0,0,0,0.25)'; ctx.lineWidth = 0.02; ctx.beginPath(); ctx.arc(0, 0, R * 0.6, -0.6, 0.9); ctx.stroke();   // a mark so the roll shows
+  ctx.restore();
+}
 function drawCat(time) {
   const k = S.cat; if (!k) return;
+  drawCatBall(k);
   const [fur, dark, light] = CAT_COATS[k.coat || 0];
   let x = k.x, y = FLOOR, rot = 0, sq = 0, lift = 0;
   if (k.fall) { y = k.fall.y; rot = k.fall.rot; }
@@ -3001,7 +3032,7 @@ function stepBall(o, h) {
       if (o.missile) { missileBlast(o, hit.b); return; }
       if (o.rocket) burst(o.x, o.y, '#ffb347', 5);
       o.color = hit.b.bomb ? '#ffb347' : hit.b.leaf ? '#9cf07a' : (([h, , l]) => `hsl(${h},90%,${Math.min(78, l + 22)}%)`)(blockTone(hit.b));
-      Sound.play('hit', 1 - Math.min(1, hit.b.hp / Math.max(2, S.level * 2)));
+      if (o.rocket) Sound.play('rocketHit'); else Sound.play('hit', 1 - Math.min(1, hit.b.hp / Math.max(2, S.level * 2)));
       damage(hit.b, o.power);
     }
   }
@@ -3469,7 +3500,52 @@ function drawChain(time) {
     ctx.fillStyle = '#eaffc8'; ctx.beginPath(); ctx.arc(x, y, 0.15, 0, Math.PI * 2); ctx.fill(); ctx.restore();
   }
 }
+// a glob that hit a block: it smothers the whole block, then slides off and drips to the floor
+function drawGooSplats() {
+  const now = performance.now() / 1000;
+  gooSplats = gooSplats.filter(sp => now - sp.born < 3.2);
+  for (const sp of gooSplats) {
+    const a = now - sp.born, x0 = sp.c - 0.05, x1 = sp.c + 1.05, bot = sp.r + 1.04;
+    const grow = Math.min(1, a / 0.12), slide = Math.max(0, Math.min(1, (a - 0.6) / 1.1));
+    ctx.save();
+    if (slide < 1) {
+      // the coat: swells over the block, then its top edge slides down as the goo runs off
+      const top = sp.r - 0.06 + slide * 1.1, cx = sp.c + 0.5;
+      ctx.globalAlpha = 0.9 * grow * (1 - slide * 0.4);
+      ctx.beginPath();
+      ctx.moveTo(cx + (x0 - cx) * grow, top + 0.06);
+      for (let i = 0; i <= 6; i++) { const x = cx + (x0 - cx + (x1 - x0) * i / 6) * grow; ctx.lineTo(x, top + Math.sin(i * 2.3 + a * 6) * 0.03); }
+      ctx.lineTo(cx + (x1 - cx) * grow, bot);
+      for (let i = 6; i >= 0; i--) { const x = cx + (x0 - cx + (x1 - x0) * i / 6) * grow; ctx.lineTo(x, bot + (i % 2 ? 0.08 + 0.06 * Math.sin(a * 5 + i) : 0.02)); }
+      ctx.closePath();
+      ctx.fillStyle = GOO; ctx.fill(); ctx.strokeStyle = GOO_DK; ctx.lineWidth = 0.03; ctx.stroke();
+      ctx.fillStyle = 'rgba(240,255,210,0.5)'; ctx.beginPath(); ctx.ellipse(cx - 0.18, top + 0.18, 0.16 * grow, 0.06, -0.3, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    // drips: each hangs from the bottom edge, stretches, lets go and falls to a puddle on the floor
+    for (const d of sp.drips) {
+      const x = x0 + (x1 - x0) * d.u, t = a - d.d;
+      if (t < 0) continue;
+      const hang = Math.min(t, 0.35), fallT = t - 0.35, y = fallT > 0 ? bot + 0.12 + 4.5 * fallT * fallT : bot + hang * 0.3;
+      if (y < FLOOR - 0.04) {
+        const v = fallT > 0 ? 9 * fallT : 0, len = 0.06 + Math.min(0.25, v * 0.05);
+        ctx.fillStyle = GOO;
+        if (fallT <= 0) { ctx.strokeStyle = GOO; ctx.lineWidth = 0.04; ctx.beginPath(); ctx.moveTo(x, bot); ctx.lineTo(x, y); ctx.stroke(); }
+        ctx.beginPath(); ctx.ellipse(x, y, 0.055, len, 0, 0, Math.PI * 2); ctx.fill();
+      } else {
+        // puddle on the floor, spreading and fading
+        const land = Math.sqrt((FLOOR - 0.04 - bot - 0.12) / 4.5) + 0.35, p = Math.min(1, (t - land) / 0.25), fade = Math.max(0, 1 - (t - land) / 1.4);
+        if (fade <= 0) continue;
+        ctx.globalAlpha = fade * 0.9; ctx.fillStyle = GOO;
+        ctx.beginPath(); ctx.ellipse(x, FLOOR - 0.03, 0.06 + 0.14 * p, 0.035, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.globalAlpha = 1;
+      }
+    }
+    ctx.restore();
+  }
+}
 function drawChainFx() {
+  drawGooSplats();
   for (const fx of chainFx) for (const a of fx.arcs) {
     // a glob of goo flung from block to block, with a trail that thins as it fades
     const f = a.t / 0.35, k = Math.min(1, (1 - f) * 3), n = 12;
@@ -3777,7 +3853,7 @@ $('dblBtn').onclick = toggleDouble;
 function soundLabel() { $('soundBtn').textContent = Sound.on ? '🔊 Sound: on' : '🔇 Sound: off'; }
 $('soundBtn').onclick = () => { Sound.toggle(); soundLabel(); };
 soundLabel();
-function resetRun() { gooPulses = []; moonEntry = null; moonBoom = null; beans = []; goldEgg = null; wither = null; folding = []; chainFx = []; floats = []; winks = []; abducted = []; rockets = []; balls = []; queue = 0; steering = false; steerShot = false; beams = []; parts = []; flashes = []; aim = null; banner = null; armed = false; }
+function resetRun() { gooPulses = []; gooSplats = []; moonEntry = null; moonBoom = null; beans = []; goldEgg = null; wither = null; folding = []; chainFx = []; floats = []; winks = []; abducted = []; rockets = []; balls = []; queue = 0; steering = false; steerShot = false; beams = []; parts = []; flashes = []; aim = null; banner = null; armed = false; }
 
 document.addEventListener('visibilitychange', () => { if (document.hidden && mode === 'run') { /* simulation simply pauses */ } });
 // iOS reports the new size late after a rotation, so measure again a moment later too
