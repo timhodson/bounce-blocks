@@ -213,7 +213,7 @@ function spawnPortals(c) {
 // Every effect is synthesised with Web Audio, so there are no sound files and it works offline.
 // Busy effects (hits, pops, landings) are rate-limited so a stream of balls doesn't turn into noise.
 const Sound = (() => {
-  let ac = null, master = null, noiseBuf = null, voices = 0, hum = null;
+  let ac = null, master = null, noiseBuf = null, echoIn = null, voices = 0, hum = null;
   let on = localStorage.getItem('bounceblocks.sound') !== '0';
   const last = {};
   let stale = false;
@@ -224,6 +224,10 @@ const Sound = (() => {
     master = ac.createGain(); master.gain.value = 0.55; master.connect(comp); comp.connect(ac.destination);
     noiseBuf = ac.createBuffer(1, ac.sampleRate, ac.sampleRate);
     const d = noiseBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    // an echo for big sounds: a dark, fading repeat
+    echoIn = ac.createGain(); const dl = ac.createDelay(1), fb = ac.createGain(), lp = ac.createBiquadFilter();
+    dl.delayTime.value = 0.23; fb.gain.value = 0.42; lp.type = 'lowpass'; lp.frequency.value = 900;
+    echoIn.connect(dl); dl.connect(lp); lp.connect(fb); fb.connect(dl); lp.connect(master);
   }
   // Called on every finished tap. iOS sometimes leaves a context stuck ('suspended' or 'interrupted')
   // even after resume(); when that happens the old context is thrown away and a fresh one built inside the tap.
@@ -251,23 +255,48 @@ const Sound = (() => {
     g.gain.exponentialRampToValueAtTime(Math.max(0.0002, vol), t0 + attack);
     g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
   }
-  function tone(f, dur, { type = 'sine', vol = 0.15, f2, when = 0, attack = 0.005, vib = 0 } = {}) {
+  function tone(f, dur, { type = 'sine', vol = 0.15, f2, when = 0, attack = 0.005, vib = 0, vibRate = 7, glide } = {}) {
     const t0 = ac.currentTime + when, o = ac.createOscillator(), g = ac.createGain();
     o.type = type; o.frequency.setValueAtTime(f, t0);
-    if (f2) o.frequency.exponentialRampToValueAtTime(f2, t0 + dur);
-    if (vib) { const l = ac.createOscillator(), lg = ac.createGain(); l.frequency.value = 7; lg.gain.value = vib; l.connect(lg); lg.connect(o.frequency); l.start(t0); l.stop(t0 + dur + 0.05); }
+    if (glide) for (const [t, fr] of glide) o.frequency.exponentialRampToValueAtTime(fr, t0 + t);
+    else if (f2) o.frequency.exponentialRampToValueAtTime(f2, t0 + dur);
+    if (vib) { const l = ac.createOscillator(), lg = ac.createGain(); l.frequency.value = vibRate; lg.gain.value = vib; l.connect(lg); lg.connect(o.frequency); l.start(t0); l.stop(t0 + dur + 0.05); }
     env(g, t0, vol, attack, dur);
     o.connect(g); g.connect(master); voices++; o.onended = () => voices--;
     o.start(t0); o.stop(t0 + dur + 0.03);
   }
-  function noise(dur, { vol = 0.1, f = 1000, f2, q = 1, type = 'bandpass', when = 0, attack = 0.003 } = {}) {
+  function noise(dur, { vol = 0.1, f = 1000, f2, q = 1, type = 'bandpass', when = 0, attack = 0.003, echo } = {}) {
     const t0 = ac.currentTime + when, s = ac.createBufferSource(), fl = ac.createBiquadFilter(), g = ac.createGain();
     s.buffer = noiseBuf; s.playbackRate.value = 0.8 + Math.random() * 0.4;
     fl.type = type; fl.Q.value = q; fl.frequency.setValueAtTime(f, t0);
     if (f2) fl.frequency.exponentialRampToValueAtTime(f2, t0 + dur);
     env(g, t0, vol, attack, dur);
-    s.connect(fl); fl.connect(g); g.connect(master); voices++; s.onended = () => voices--;
+    s.connect(fl); fl.connect(g); g.connect(master); if (echo) g.connect(echoIn); voices++; s.onended = () => voices--;
+    if (dur > 0.5) s.loop = true;
     s.start(t0, Math.random() * 0.5); s.stop(t0 + dur + 0.03);
+  }
+  // a voice: a buzzy source through a moving "mouth" filter, for meows
+  function voice(dur, { pitch, mouth, vol = 0.1, when = 0, q = 5, vib = 0, vibRate = 6, attack = 0.03 }) {
+    const t0 = ac.currentTime + when, o = ac.createOscillator(), bp = ac.createBiquadFilter(), lp = ac.createBiquadFilter(), g = ac.createGain();
+    o.type = 'sawtooth'; o.frequency.setValueAtTime(pitch[0][1], t0);
+    for (const [t, f] of pitch.slice(1)) o.frequency.exponentialRampToValueAtTime(f, t0 + t * dur);
+    bp.type = 'bandpass'; bp.Q.value = q; bp.frequency.setValueAtTime(mouth[0][1], t0);
+    for (const [t, f] of mouth.slice(1)) bp.frequency.exponentialRampToValueAtTime(f, t0 + t * dur);
+    lp.type = 'lowpass'; lp.frequency.value = 3500;
+    if (vib) { const l = ac.createOscillator(), lg = ac.createGain(); l.frequency.value = vibRate; lg.gain.value = vib; l.connect(lg); lg.connect(o.frequency); l.start(t0); l.stop(t0 + dur + 0.05); }
+    env(g, t0, vol * 5, attack, dur);
+    o.connect(bp); bp.connect(lp); lp.connect(g); g.connect(master); voices++; o.onended = () => voices--;
+    o.start(t0); o.stop(t0 + dur + 0.05);
+  }
+  // a purr: low rumbling noise pulsing about 24 times a second
+  function purr(dur, { vol = 0.25, when = 0 } = {}) {
+    const t0 = ac.currentTime + when, s = ac.createBufferSource(), lp = ac.createBiquadFilter(), am = ac.createGain(), g = ac.createGain();
+    const l = ac.createOscillator(), lg = ac.createGain();
+    s.buffer = noiseBuf; s.loop = true; lp.type = 'lowpass'; lp.frequency.value = 160; lp.Q.value = 2;
+    am.gain.value = 0.5; l.frequency.value = 24; lg.gain.value = 0.5; l.connect(lg); lg.connect(am.gain);
+    env(g, t0, vol, 0.15, dur);
+    s.connect(lp); lp.connect(am); am.connect(g); g.connect(master); voices++; s.onended = () => voices--;
+    s.start(t0); s.stop(t0 + dur + 0.05); l.start(t0); l.stop(t0 + dur + 0.05);
   }
   // electric crackle: filtered noise whose volume jumps in random sharp spikes, like sparks arcing
   function crackle(dur, { vol = 0.3, f = 2500, q = 0.8, when = 0, density = 160, hpf = 900, rate = 1 } = {}) {
@@ -334,6 +363,17 @@ const Sound = (() => {
     pickup: () => { notes([784, 988, 1175, 1568], 0.06, { type: 'square', vol: 0.07, dur: 0.1 }); },
     rocket: () => ready('rocket', 50) && noise(0.35, { f: 600, f2: 2500, q: 1.2, vol: 0.12 }),
     missile: () => ready('missile', 40, true) && (noise(0.08, { f: 2000, type: 'highpass', vol: 0.3, attack: 0.001 }), noise(0.5, { f: 3000, f2: 150, type: 'lowpass', vol: 0.45 }), tone(110, 0.25, { f2: 45, vol: 0.2 })),
+    // picked on the sound audition page
+    catIn: () => ready(null, 0, true) && voice(0.28, { pitch: [[0, 380], [0.5, 520], [1, 720]], mouth: [[0, 700], [1, 1600]], vib: 40, vibRate: 28, vol: 0.12 }),
+    catOut: () => ready(null, 0, true) && voice(0.9, { pitch: [[0, 560], [0.2, 640], [1, 300]], mouth: [[0, 900], [0.25, 1700], [1, 450]], vol: 0.11, attack: 0.08 }),
+    catIdle: () => ready('catIdle', 500) && (purr(0.9, { vol: 0.4 }), voice(0.3, { pitch: [[0, 750], [0.4, 900], [1, 650]], mouth: [[0, 1100], [0.5, 1900], [1, 1000]], vol: 0.07, when: 0.85 })),
+    ufoOut: () => ready(null, 0, true) && tone(700, 1.2, { glide: [[0.4, 500], [1.2, 1600]], vol: 0.1, vib: 70, vibRate: 6 }),
+    ufoIdle: () => ready('ufoIdle', 500) && tone(520, 0.7, { vol: 0.13, vib: 120, vibRate: 9 }),
+    // the orb's dying blasts: deep thuds
+    orbThud: () => ready('orbThud', 60, true) && (tone(70 + Math.random() * 30, 0.4, { f2: 30, vol: 0.4 }), noise(0.5, { f: 700, f2: 80, type: 'lowpass', vol: 0.5 })),
+    // the final blast: everything sucks inwards, then a huge echoing boom 0.92s later
+    orbEnd: () => ready(null, 0, true) && (noise(0.9, { f: 200, f2: 4000, q: 1.5, vol: 0.4, attack: 0.85 }), tone(400, 0.9, { f2: 1600, vol: 0.06, attack: 0.85 }), FX.orbBoom(0.92)),
+    orbBoom: (w = 0) => (noise(0.1, { f: 1500, type: 'highpass', vol: 0.55, when: w, attack: 0.001 }), tone(80, 2.4, { f2: 24, vol: 0.6, when: w }), noise(2.8, { f: 2500, f2: 45, type: 'lowpass', vol: 0.9, when: w, echo: true })),
     meow: () => (tone(620, 0.12, { f2: 900, type: 'sawtooth', vol: 0.05 }), tone(900, 0.3, { f2: 520, type: 'sawtooth', vol: 0.06, when: 0.1, vib: 25 }), tone(450, 0.3, { f2: 300, type: 'sine', vol: 0.06, when: 0.1 })),
     pounce: () => ready('pounce', 80) && (noise(0.2, { f: 800, f2: 2400, q: 1, vol: 0.12 }), tone(300, 0.12, { f2: 160, vol: 0.12, when: 0.18 })),
     pat: () => ready('pat', 50) && (tone(520, 0.05, { f2: 760, type: 'triangle', vol: 0.12 }), noise(0.03, { f: 2500, vol: 0.06 })),
@@ -886,6 +926,7 @@ function maybeSpawnUfo() {
 function ufoActive() { const u = S.ufo; return u && !u.leaving && u.x > 0.3 && u.x < W - 0.3; }
 function updateUfo(dt) {
   const u = S.ufo; if (!u) return;
+  if (!u.leaving && (ufoIdleT -= dt) <= 0) { ufoIdleT = 5 + Math.random() * 5; Sound.play('ufoIdle'); }
   u.t = (u.t || 0) + dt;
   if (u.leaving) {
     u.vy = (u.vy || 0) - 7 * dt; u.y += u.vy * dt;
@@ -1493,8 +1534,10 @@ function updateMoon(dt) {
     if (Math.floor(moonBoom.t / 0.12) !== Math.floor(prev / 0.12) && moonBoom.t < MOON_BOOM) {
       const a = Math.random() * 6.28, d = Math.random() * MOON_R;
       burst(cx + Math.cos(a) * d, cy + Math.sin(a) * d, chance(0.5) ? '#ff6a2a' : '#ffd54a', 18);
-      Sound.play('boom'); shake = 0.25;
+      Sound.play('orbThud'); shake = 0.25;
     }
+    // start the final sound early: it sucks inwards first, and its boom lands as the orb blows apart
+    if (!moonBoom.snd && moonBoom.t >= MOON_BOOM - 0.92) { moonBoom.snd = true; Sound.play('orbEnd'); }
     if (moonBoom.t >= MOON_BOOM && !moonBoom.done) finishMoon();
     if (moonBoom.t >= MOON_BOOM + 0.8) moonBoom = null;
   }
@@ -1517,7 +1560,7 @@ function finishMoon() {
   const { x, y } = moonBoom;
   flashes.push({ c: 0, r: 0, w: W, h: FLOOR, color: '255,230,200', t: 0.5 });
   for (let i = 0; i < 4; i++) burst(x, y, ['#fff', '#ffd54a', '#ff6a2a', '#aab3c5'][i], 40);
-  shake = 0.8; Sound.play('boom', true);
+  shake = 0.8; if (!moonBoom.snd) Sound.play('orbBoom');
   st('moons');
   S.scene = null;
   for (const b of [...S.blocks]) damage(b, b.hp);
@@ -2303,7 +2346,7 @@ function drawCannon(time) {
 // up into play, some it pounces on and keeps (lost for that turn only).
 const CAT_TURNS = 4, CAT_COATS = [['#f4a259', '#c96d2b', '#fff3e0'], ['#9aa3b5', '#6b7385', '#eef2f8'], ['#3a3340', '#1e1a24', '#f4f0ff']];
 function spawnCat(b) {
-  st('cats'); Sound.play('meow');
+  st('cats'); Sound.play('catIn'); catIdleT = 6 + Math.random() * 6;
   S.cat = { x: b.c + 0.5, dir: chance(0.5) ? 1 : -1, turns: CAT_TURNS, coat: rnd(CAT_COATS.length), held: 0,
     fall: { y: b.r + 0.5, vy: 0, rot: Math.PI }, state: 'walk', t: 0, cool: 0, sitT: 0,
     wool: { x: S.launchX < W / 2 ? W - 1 - Math.random() * 1.2 : 1 + Math.random() * 1.2, n: 0, wob: 0, seed: Math.random() * 1000 | 0 } };
@@ -2331,8 +2374,10 @@ function catPlay(o) {
   Sound.play('pat');
   return false;
 }
+let catIdleT = 8, ufoIdleT = 5;   // seconds to the next now-and-then sound
 function updateCat(dt) {
   const k = S.cat; if (!k) return;
+  if (!k.leave && !k.fall && (catIdleT -= dt) <= 0) { catIdleT = 7 + Math.random() * 7; Sound.play('catIdle'); }
   k.t += dt; k.anim = (k.anim || 0) + dt;
   if (k.cool > 0) k.cool -= dt;
   if (k.fall) {   // falling: rights itself in the first half of the drop
@@ -2400,7 +2445,7 @@ function catTurn() {
   if (--k.turns <= 0) {
     k.leave = true; k.dir = k.x < W / 2 ? -1 : 1; k.state = 'walk';
     floatText(k.x, FLOOR - 1, k.held ? 'Bye! (kept ' + k.held + ')' : 'Bye!', '#ffc078');
-    Sound.play('meow');
+    Sound.play('catOut');
   }
   k.held = 0;   // caught balls only count for the turn they were caught
 }
@@ -2863,7 +2908,7 @@ function endTurn() {
     if (!freezeNext) rb.r++;
     return rb.r < ROWS && rb.left > 0;
   });
-  if (S.ufo && !S.ufo.leaving && --S.ufo.turns <= 0) S.ufo.leaving = true;
+  if (S.ufo && !S.ufo.leaving && --S.ufo.turns <= 0) { S.ufo.leaving = true; Sound.play('ufoOut'); }
   catTurn();
   penguinTurn();
   if (!S.fever && !S.scene) maybeSpawnUfo();   // one hazard at a time
