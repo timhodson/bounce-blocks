@@ -1746,12 +1746,33 @@ function drawMoon(time) {
     const a0 = m.slot - SLOT_HALF, a1 = m.slot + SLOT_HALF;
     ctx.lineCap = 'butt';
     ctx.strokeStyle = '#0b0604'; ctx.lineWidth = 0.3; ctx.beginPath(); ctx.arc(cx, cy, MOON_R - 0.08, a0, a1); ctx.stroke();
-    ctx.strokeStyle = `rgba(255,${150 + 60 * pulse},40,${0.6 + 0.4 * pulse})`; ctx.lineWidth = 0.1;
-    ctx.beginPath(); ctx.arc(cx, cy, MOON_R - 0.12, a0 + 0.03, a1 - 0.03); ctx.stroke();
+    // light spilling out of the slot over the hull and the space around it
+    const gx = cx + Math.cos(m.slot) * (MOON_R - 0.05), gy = cy + Math.sin(m.slot) * (MOON_R - 0.05), gr = 1.05 + 0.2 * pulse;
+    ctx.save(); ctx.globalCompositeOperation = 'lighter';
+    const spill = ctx.createRadialGradient(gx, gy, 0, gx, gy, gr);
+    spill.addColorStop(0, `rgba(255,200,90,${0.85 + 0.15 * pulse})`); spill.addColorStop(0.3, `rgba(255,130,40,${0.45 + 0.2 * pulse})`); spill.addColorStop(1, 'rgba(255,90,20,0)');
+    ctx.fillStyle = spill; ctx.beginPath(); ctx.arc(gx, gy, gr, 0, Math.PI * 2); ctx.fill();
+    // flickering rays fanning out of the slot
+    for (let k = -2; k <= 2; k++) {
+      const a = m.slot + k * 0.09, len = 0.45 + 0.25 * Math.sin(time / 140 + k * 1.9) ** 2;
+      const x0 = cx + Math.cos(a) * MOON_R, y0 = cy + Math.sin(a) * MOON_R;
+      const rg = ctx.createLinearGradient(x0, y0, x0 + Math.cos(a) * len, y0 + Math.sin(a) * len);
+      rg.addColorStop(0, `rgba(255,210,110,${0.5 + 0.3 * pulse})`); rg.addColorStop(1, 'rgba(255,140,40,0)');
+      ctx.strokeStyle = rg; ctx.lineWidth = 0.07; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x0 + Math.cos(a) * len, y0 + Math.sin(a) * len); ctx.stroke();
+    }
+    ctx.restore();
+    // a glowing bar inside with a white-hot core
+    ctx.save(); ctx.shadowColor = '#ffa030'; ctx.shadowBlur = (0.25 + 0.15 * pulse) * scale * dpr;
+    ctx.strokeStyle = `rgba(255,${160 + 60 * pulse},50,1)`; ctx.lineWidth = 0.16;
+    ctx.beginPath(); ctx.arc(cx, cy, MOON_R - 0.1, a0 + 0.02, a1 - 0.02); ctx.stroke();
+    ctx.shadowBlur = 0; ctx.strokeStyle = `rgba(255,250,220,${0.7 + 0.3 * pulse})`; ctx.lineWidth = 0.05;
+    ctx.beginPath(); ctx.arc(cx, cy, MOON_R - 0.1, a0 + 0.05, a1 - 0.05); ctx.stroke();
+    ctx.restore();
     // little chevrons pointing in, so it's easy to spot
     const sx = cx + Math.cos(m.slot) * (MOON_R + 0.32 + 0.06 * pulse), sy = cy + Math.sin(m.slot) * (MOON_R + 0.32 + 0.06 * pulse);
     ctx.save(); ctx.translate(sx, sy); ctx.rotate(m.slot + Math.PI);
-    ctx.strokeStyle = '#ffb347'; ctx.lineWidth = 0.05; ctx.lineCap = 'round';
+    ctx.strokeStyle = '#ffd27a'; ctx.lineWidth = 0.06; ctx.lineCap = 'round'; ctx.shadowColor = '#ffa030'; ctx.shadowBlur = 0.15 * scale * dpr;
     ctx.beginPath(); ctx.moveTo(-0.08, -0.1); ctx.lineTo(0.04, 0); ctx.lineTo(-0.08, 0.1); ctx.stroke();
     ctx.restore();
   }
