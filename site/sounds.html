@@ -39,7 +39,7 @@
 <body>
 <main>
   <h1>Sound audition</h1>
-  <p class="note">New today: explosions and goo, at the top. Tap a sound to hear it. Tap ★ to pick one for each slot; your picks collect at the bottom, ready to copy and send back. Sounds play through the same engine and volume as the game. Turn the ringer/silent switch off on iPhone. Deep booms lose most of their bass on a phone speaker, so try headphones for the Doom Orb.</p>
+  <p class="note">New today: penguins and snow, at the top. Tap a sound to hear it. Tap ★ to pick one for each slot; your picks collect at the bottom, ready to copy and send back. Sounds play through the same engine and volume as the game. Turn the ringer/silent switch off on iPhone. Deep booms lose most of their bass on a phone speaker, so try headphones for the Doom Orb.</p>
   <button id="soundOn">Tap here first to switch sound on</button>
   <div id="sections"></div>
   <p class="note"><a href="./">← Back to the game</a></p>
@@ -146,7 +146,72 @@ function purr(dur, { vol = 0.25, when = 0, rate = 24, f = 160 } = {}) {
 const rnd = (a, b) => a + Math.random() * (b - a);
 
 // ---------- the candidates ----------
+const tinkles = (n, spread, vol = 0.03, lo = 2800, hi = 6000, when = 0) => { for (let i = 0; i < n; i++) tone(rnd(lo, hi), rnd(0.12, 0.3), { type: Math.random() < 0.5 ? 'sine' : 'triangle', vol, when: when + rnd(0, spread), attack: 0.002 }); };
+const bubble = (f, when, vol = 0.12) => tone(f, 0.08, { f2: f * 3, vol, attack: 0.002, when });
 const SOUNDS = [
+  { title: '🐧 Penguins', slots: [
+    { name: 'Arrival', note: 'When the penguin block breaks and three penguins flap down.', key: 'P-in', list: [
+      ['Current squawk', () => { tone(700, 0.09, { f2: 520, type: 'square', vol: 0.05 }); tone(760, 0.14, { f2: 480, type: 'square', vol: 0.05, when: 0.12, vib: 30 }); }],
+      ['Three chirpy squeaks', () => { [0, 0.13, 0.27].forEach((w, i) => voice(0.12, { pitch: [[0, 1150 + i * 120], [1, 1500 + i * 120]], mouth: [[0, 2000], [1, 2800]], vol: 0.07, q: 3, when: w, attack: 0.01 })); }],
+      ['Honk trio', () => { [0, 0.18, 0.34].forEach((w, i) => voice(0.2, { pitch: [[0, 420 + i * 70], [0.4, 560 + i * 70], [1, 400 + i * 70]], mouth: [[0, 800], [0.4, 1500], [1, 900]], vol: 0.09, when: w })); }],
+      ['Flapping and squawks', () => { for (let i = 0; i < 6; i++) noise(0.06, { f: 600, type: 'lowpass', vol: 0.18, when: i * 0.07 }); voice(0.15, { pitch: [[0, 900], [1, 1200]], mouth: [[0, 1500], [1, 2400]], vol: 0.07, when: 0.15 }); voice(0.15, { pitch: [[0, 1000], [1, 1300]], mouth: [[0, 1500], [1, 2400]], vol: 0.07, when: 0.35 }); }],
+      ['Bray (hee-haw)', () => { [600, 420, 620, 430].forEach((f, i) => voice(0.13, { pitch: [[0, f], [1, f * 0.9]], mouth: [[0, 1200], [1, 900]], vol: 0.08, when: i * 0.14 })); }],
+      ['Whistling squeaks', () => { [0, 0.12, 0.25].forEach((w, i) => tone(1400 + i * 150, 0.14, { glide: [[0.07, 2200 + i * 150], [0.14, 1700]], vol: 0.08, when: w })); }],
+    ] },
+    { name: 'Landing', note: 'Each penguin landing on the floor.', key: 'P-land', list: [
+      ['Current thump', () => noise(0.1, { f: 400, type: 'lowpass', vol: 0.2 })],
+      ['Snow crunch', () => { crackle(0.09, { vol: 0.25, f: 2500, density: 300, hpf: 1200 }); noise(0.08, { f: 300, type: 'lowpass', vol: 0.2 }); }],
+      ['Soft pomf', () => noise(0.16, { f: 350, type: 'lowpass', vol: 0.35, attack: 0.012 })],
+      ['Three crunches', () => { for (const w of [0, 0.11, 0.2]) { crackle(0.07, { vol: 0.22, f: 2500, density: 300, hpf: 1200, when: w }); noise(0.07, { f: 300, type: 'lowpass', vol: 0.15, when: w }); } }],
+      ['Belly bounce', () => { noise(0.08, { f: 300, type: 'lowpass', vol: 0.2 }); tone(200, 0.12, { f2: 340, vol: 0.12, when: 0.02 }); }],
+    ] },
+    { name: 'Now and then', note: 'New: an occasional sound while the penguins are about.', key: 'P-idle', list: [
+      ['Little chirps', () => { voice(0.08, { pitch: [[0, 1300], [1, 1500]], mouth: [[0, 2200], [1, 2700]], vol: 0.06, q: 3, attack: 0.008 }); voice(0.08, { pitch: [[0, 1400], [1, 1650]], mouth: [[0, 2200], [1, 2700]], vol: 0.06, q: 3, attack: 0.008, when: 0.12 }); }],
+      ['Honk-honk', () => { for (const w of [0, 0.2]) voice(0.14, { pitch: [[0, 480], [0.4, 600], [1, 460]], mouth: [[0, 800], [0.4, 1400], [1, 900]], vol: 0.07, when: w }); }],
+      ['Chatter', () => { for (let i = 0; i < 5; i++) voice(0.06, { pitch: [[0, rnd(900, 1500)], [1, rnd(1000, 1700)]], mouth: [[0, 2000], [1, 2600]], vol: 0.05, q: 3, attack: 0.005, when: i * 0.08 }); }],
+      ['Flipper flaps', () => { for (let i = 0; i < 3; i++) noise(0.06, { f: 700, type: 'lowpass', vol: 0.22, when: i * 0.09 }); }],
+      ['Happy trill', () => voice(0.35, { pitch: [[0, 1000], [0.5, 1300], [1, 1150]], mouth: [[0, 1800], [1, 2400]], vib: 70, vibRate: 26, vol: 0.06 })],
+    ] },
+    { name: 'Leaving', note: 'When the penguins say bye and belly-slide away.', key: 'P-out', list: [
+      ['Current squawk', () => { tone(700, 0.09, { f2: 520, type: 'square', vol: 0.05 }); tone(760, 0.14, { f2: 480, type: 'square', vol: 0.05, when: 0.12, vib: 30 }); }],
+      ['Belly slide on snow', () => { noise(1, { f: 900, f2: 2600, q: 2, vol: 0.12, attack: 0.1 }); crackle(0.9, { vol: 0.08, f: 3000, density: 120, hpf: 1500 }); }],
+      ['Wheee!', () => { voice(0.5, { pitch: [[0, 700], [1, 1500]], mouth: [[0, 1500], [1, 2800]], vol: 0.08 }); noise(0.9, { f: 900, f2: 2400, q: 2, vol: 0.1, when: 0.1, attack: 0.1 }); }],
+      ['Goodbye honks', () => { [560, 480, 400].forEach((f, i) => voice(0.16, { pitch: [[0, f], [0.4, f * 1.2], [1, f * 0.9]], mouth: [[0, 800], [0.4, 1400], [1, 800]], vol: 0.08, when: i * 0.2 })); }],
+      ['Slide whistle down', () => { tone(1800, 0.7, { f2: 400, vol: 0.08, vib: 10 }); noise(0.8, { f: 1500, q: 2, vol: 0.07, attack: 0.1 }); }],
+    ] },
+  ] },
+  { title: '❄️ Snow and igloo', slots: [
+    { name: 'Snowball throw', note: 'A penguin throws a caught ball back up as a snowball.', key: 'S-throw', list: [
+      ['Current', () => noise(0.18, { f: 600, f2: 2600, q: 1.5, vol: 0.1 })],
+      ['Soft whoosh', () => noise(0.22, { f: 400, f2: 1800, q: 2, vol: 0.14, attack: 0.04 })],
+      ['Flick and swish', () => { tone(1200, 0.03, { type: 'triangle', vol: 0.08 }); noise(0.2, { f: 800, f2: 3000, q: 1.5, vol: 0.12, when: 0.02 }); }],
+      ['Hup! and throw', () => { voice(0.07, { pitch: [[0, 900], [1, 1100]], mouth: [[0, 1600], [1, 2200]], vol: 0.06, attack: 0.005 }); noise(0.2, { f: 600, f2: 2600, q: 1.5, vol: 0.12, when: 0.05 }); }],
+      ['Airy puff', () => noise(0.15, { f: 2000, type: 'lowpass', vol: 0.2, attack: 0.01 })],
+    ] },
+    { name: 'Laying a brick', note: 'A penguin adds an ice brick to the igloo.', key: 'S-brick', list: [
+      ['Current', () => { noise(0.08, { f: 900, type: 'lowpass', vol: 0.25 }); tone(240, 0.08, { f2: 180, type: 'triangle', vol: 0.1 }); }],
+      ['Packed snow thud', () => { noise(0.1, { f: 500, type: 'lowpass', vol: 0.35 }); crackle(0.06, { vol: 0.15, f: 2500, density: 300, hpf: 1200 }); }],
+      ['Icy clink', () => { noise(0.06, { f: 500, type: 'lowpass', vol: 0.25 }); tone(1800, 0.15, { type: 'triangle', vol: 0.06 }); tone(2700, 0.1, { vol: 0.03 }); }],
+      ['Crunch and squish', () => { crackle(0.1, { vol: 0.2, f: 1500, density: 250, hpf: 600 }); noise(0.12, { f: 400, q: 3, vol: 0.25, when: 0.02 }); }],
+      ['Pat-pat', () => { for (const w of [0, 0.1]) noise(0.05, { f: 600, type: 'lowpass', vol: 0.3, when: w }); }],
+    ] },
+    { name: 'Igloo cracking', note: 'The first two hits on a finished igloo, before the snowsplash.', key: 'S-crack', list: [
+      ['Current (same as a brick)', () => { noise(0.08, { f: 900, type: 'lowpass', vol: 0.25 }); tone(240, 0.08, { f2: 180, type: 'triangle', vol: 0.1 }); }],
+      ['Ice crack', () => { noise(0.04, { f: 4000, type: 'highpass', vol: 0.35, attack: 0.001 }); crackle(0.15, { vol: 0.25, f: 3000, density: 200, hpf: 1500 }); tinkles(3, 0.15, 0.025, 3000, 5000, 0.05); }],
+      ['Creak and crack', () => { tone(260, 0.25, { type: 'sawtooth', vol: 0.03, vib: 20, vibRate: 30 }); noise(0.05, { f: 3500, type: 'highpass', vol: 0.35, when: 0.22, attack: 0.001 }); crackle(0.1, { vol: 0.2, f: 2500, density: 200, when: 0.23 }); }],
+      ['Crunchy thud', () => { noise(0.12, { f: 600, type: 'lowpass', vol: 0.35 }); crackle(0.12, { vol: 0.22, f: 2000, density: 250, hpf: 900 }); }],
+      ['Glassy crack', () => { noise(0.03, { f: 5000, type: 'highpass', vol: 0.35, attack: 0.001 }); notes([3520, 2960, 2489, 2093], 0.04, { type: 'triangle', vol: 0.03, dur: 0.15 }); }],
+    ] },
+    { name: 'Snowsplash', note: 'The igloo bursts. Softer and wetter than now, with some ice crystals in it.', key: 'S-splash', list: [
+      ['Current', () => { noise(0.7, { f: 4000, f2: 300, type: 'lowpass', vol: 0.45, attack: 0.005 }); notes([523, 659, 784, 1047], 0.07, { type: 'triangle', vol: 0.08, dur: 0.18 }); }],
+      ['Slush and sparkle', () => { noise(0.8, { f: 1800, f2: 250, type: 'lowpass', q: 0.7, vol: 0.3, attack: 0.03 }); [0.02, 0.09, 0.17].forEach((w, i) => bubble(200 + i * 60, w, 0.1)); tinkles(9, 0.6, 0.03, 3000, 6000, 0.05); }],
+      ['Wet plop and chimes', () => { tone(500, 0.15, { f2: 150, vol: 0.18, attack: 0.003 }); noise(0.6, { f: 900, f2: 200, type: 'lowpass', vol: 0.25, attack: 0.02 }); notes([1568, 2093, 2637, 3136], 0.06, { type: 'triangle', vol: 0.035, dur: 0.35, when: 0.08 }); }],
+      ['Wave wash with shimmer', () => { noise(1, { f: 400, f2: 1300, type: 'lowpass', vol: 0.3, attack: 0.25 }); noise(0.8, { f: 7000, type: 'highpass', vol: 0.025, attack: 0.2 }); tinkles(7, 0.7, 0.025, 3500, 6500, 0.15); }],
+      ['Squish and glitter', () => { noise(0.25, { f: 700, q: 4, vol: 0.35, attack: 0.01 }); crackle(0.7, { vol: 0.07, f: 6000, density: 40, hpf: 4000, when: 0.05 }); tinkles(6, 0.5, 0.03, 3000, 5500, 0.05); }],
+      ['Bubbly melt', () => { noise(0.5, { f: 800, f2: 250, type: 'lowpass', vol: 0.22, attack: 0.02 }); for (let i = 0; i < 6; i++) bubble(rnd(180, 320), i * rnd(0.05, 0.09), 0.1); notes([3136, 2637, 2349, 2093, 1760], 0.07, { vol: 0.03, dur: 0.25, when: 0.1 }); }],
+      ['Gentle splash and bells', () => { noise(0.5, { f: 1200, f2: 250, type: 'lowpass', vol: 0.25, attack: 0.02 }); tone(2637, 0.9, { type: 'triangle', vol: 0.04, when: 0.05 }); tone(3520, 0.8, { type: 'triangle', vol: 0.03, when: 0.12 }); tone(4186, 0.6, { vol: 0.02, when: 0.2 }); }],
+    ] },
+  ] },
   { title: '💥 Explosions', slots: [
     { name: 'Rocket ball hitting a block', note: 'Plays on every block a rocket ball hits, so it needs to be short. Fiery.', key: 'R-hit', list: [
       ['Current (just the hit tick)', () => tone(560, 0.06, { type: 'triangle', vol: 0.1 })],
