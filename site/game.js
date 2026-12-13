@@ -45,7 +45,7 @@ let idleT = 0, runTime = 0, realTime = 0, speedMult = 1, fast = false, acc = 0, 
 let beams = [], parts = [], flashes = [];
 let rockets = [], portalTurn = 0, portalBack = 0;
 let paused = false, shake = 0, shx = 0, shy = 0;
-let armed = false, doubleShot = false, clearedThisTurn = false, banner = null;
+let armed = false, freezeArmed = false, freezeSpent = false, doubleShot = false, clearedThisTurn = false, banner = null;
 
 // ---------- stats ----------
 // Each game keeps its own tallies in S.stats. When a game is finished with (a new game is
@@ -56,7 +56,7 @@ const STAT_DEFS = [
   ['blocks', 'Blocks destroyed'], ['damage', 'Damage dealt'], ['bestShot', 'Most blocks in one shot'],
   ['clears', 'Board clears'], ['bombs', 'Bombs set off'], ['zaps', 'Lightning strikes'],
   ['portals', 'Portal trips'], ['robots', 'Robots built'], ['ufos', 'UFOs shot down'],
-  ['stolen', 'Balls stolen by UFOs'], ['chains', 'Chain reactions'], ['flamingos', 'Flamingos chased off'], ['eggs', 'Eggs cracked'], ['eaten', 'Balls eaten by flamingos'], ['rockets', 'Rocket balls fired'], ['missiles', 'Missiles fired'], ['beanstalks', 'Beanstalks grown'], ['leaves', 'Bean leaves cleared'], ['goldeggs', 'Golden eggs'], ['moons', 'Doom Orbs destroyed'], ['cats', 'Cats freed'], ['pats', 'Balls patted by cats'], ['caught', 'Balls caught by cats and penguins'], ['wool', 'Balls tangled in wool'], ['untangles', 'Wool piles untangled'], ['penguins', 'Penguin visits'], ['snowballs', 'Snowballs thrown'], ['bricks', 'Igloo bricks laid'], ['splashes', 'Snowsplashes'], ['time', 'Time played'],
+  ['stolen', 'Balls stolen by UFOs'], ['chains', 'Chain reactions'], ['flamingos', 'Flamingos chased off'], ['eggs', 'Eggs cracked'], ['eaten', 'Balls eaten by flamingos'], ['rockets', 'Rocket balls fired'], ['missiles', 'Missiles fired'], ['beanstalks', 'Beanstalks grown'], ['leaves', 'Bean leaves cleared'], ['goldeggs', 'Golden eggs'], ['freezes', 'Freezes stored'], ['freezesUsed', 'Freezes used'], ['moons', 'Doom Orbs destroyed'], ['cats', 'Cats freed'], ['pats', 'Balls patted by cats'], ['caught', 'Balls caught by cats and penguins'], ['wool', 'Balls tangled in wool'], ['untangles', 'Wool piles untangled'], ['penguins', 'Penguin visits'], ['snowballs', 'Snowballs thrown'], ['bricks', 'Igloo bricks laid'], ['splashes', 'Snowsplashes'], ['time', 'Time played'],
 ];
 let shotBlocks = 0;
 // Saved games and stats live in localStorage, which anyone with the device can edit, so anything
@@ -133,7 +133,7 @@ function statsTable(gameOver) {
 function newGame() {
   commitGame();
   S = { level: 1, balls: 1, launchX: W / 2, nextId: 1, blocks: [], items: [], barrels: 0, robots: [], stats: {}, flamingos: [], eggs: [], power: { rocket: 0, missile: 0 } };
-  armed = false;
+  armed = false; freezeArmed = false;
   spawnRow();
   rebuildMap();
   undoSnap = null;
@@ -762,7 +762,12 @@ function triggerItem(it, ball) {
       balls.push({ x: ball.x, y: ball.y, vx: -ball.vx, vy: ball.vy, power: ball.power, lives: ball.lives,
         clone: true, inside: new Set([it.id]) });
       break;
-    case 'freeze': freezeNext = true; removeItem(it); burst(cx, cy, '#9ad7ff', 14); break;
+    case 'freeze':
+      // stored for later (up to FREEZE_MAX); with a full store it freezes the next turn straight away
+      removeItem(it); burst(cx, cy, '#9ad7ff', 14);
+      if ((S.freezes || 0) < FREEZE_MAX) { S.freezes = (S.freezes || 0) + 1; st('freezes'); floatText(cx, cy - 0.3, '❄ Freeze stored', '#9ad7ff'); }
+      else { freezeNext = true; floatText(cx, cy - 0.3, '❄ Frozen next turn', '#9ad7ff'); }
+      break;
     case 'halve':
       for (const b of areaBlocks(it.c, it.r)) { b.hp = Math.ceil(b.hp / 2); b.flash = 0.2; }
       flashes.push({ c: it.c - 1, r: it.r - 1, w: 3, h: 3, color: '126,240,168', t: 0.35 });
@@ -1091,6 +1096,8 @@ const ROCKET_EVERY = 20, MISSILE_EVERY = 30, MISSILE_MAX = 3, PU_SHOTS = 3;
 // coming out to change where the rest of the balls go. Random reveals are rare (0.25%), but if
 // one hasn't turned up for STEER_GAP levels the next block destroyed is sure to hide one.
 const STEER_SHOTS = 2, STEER_GAP = 70;
+// freezes are stored when collected and used when the player chooses; at most this many at once
+const FREEZE_MAX = 3;
 let rocketShot = false, missileShot = false, steerShot = false, steering = false, launchIdx = 0;
 function maybeReveal(b) {
   if (S.level < 8 || S.items.some(it => it.c === b.c && it.r === b.r)) return;
@@ -2926,6 +2933,9 @@ function fire(dx, dy) {
   doubleShot = armed && S.barrels > 0;
   if (doubleShot) S.barrels--;
   armed = false;
+  freezeSpent = freezeArmed && S.freezes > 0;
+  if (freezeSpent) { S.freezes--; freezeNext = true; st('freezesUsed'); }
+  freezeArmed = false;
   mode = 'run'; speedMult = 1;
   rebuildMap();
   updateHud();
@@ -2938,8 +2948,12 @@ function endTurn() {
   S.items = S.items.filter(it => !it.used);
   S.balls += collected;
   if (firstLand != null) S.launchX = Math.max(R, Math.min(W - R, firstLand));
-  // a freeze is wasted on an empty board: always bring in a new row then
-  if (S.blocks.length === 0) freezeNext = false;
+  // a freeze is wasted on an empty board: always bring in a new row then, and give back a stored one
+  if (S.blocks.length === 0) {
+    if (freezeSpent) { S.freezes++; S.stats.freezesUsed = Math.max(0, (S.stats.freezesUsed || 0) - 1); }
+    freezeNext = false;
+  }
+  freezeSpent = false;
   if (freezeNext) {
     // free turn: nothing moves, nothing new arrives
   } else {
@@ -2982,7 +2996,7 @@ function recall() { if (mode === 'run') { queue = 0; balls = []; endTurn(); } }
 function undo() {
   if (!undoSnap || mode === 'run') return;
   Sound.play('undo');
-  S = JSON.parse(undoSnap); S.barrels = S.barrels || 0; S.stats = S.stats || {}; S.flamingos = S.flamingos || []; S.eggs = S.eggs || []; S.power = S.power || { rocket: 0, missile: 0 }; oldChain(); undoSnap = null; mode = 'aim'; armed = false;
+  S = JSON.parse(undoSnap); S.barrels = S.barrels || 0; S.stats = S.stats || {}; S.flamingos = S.flamingos || []; S.eggs = S.eggs || []; S.power = S.power || { rocket: 0, missile: 0 }; oldChain(); undoSnap = null; mode = 'aim'; armed = false; freezeArmed = false;
   rebuildMap(); save(); hide('over');
 }
 
@@ -3127,9 +3141,9 @@ function burst(x, y, color, n) {
   if (document.getElementById('status')) return;
   const old = document.getElementById('dblBtn'); if (old) old.remove();   // button from older pages
   const st = document.createElement('style');
-  st.textContent = "  #status { width:100%; max-width:var(--w,480px); display:flex; align-items:center; gap:6px; padding:0 12px 6px; min-height:34px; overflow:hidden; }\n  #chips { display:flex; gap:6px; flex:1 1 auto; min-width:0; overflow-x:auto; scrollbar-width:none; -webkit-overflow-scrolling:touch; }\n  #chips::-webkit-scrollbar { display:none; }\n  #chips.more { -webkit-mask-image:linear-gradient(to right, #000 calc(100% - 28px), transparent); mask-image:linear-gradient(to right, #000 calc(100% - 28px), transparent); }\n  #status.compact .chip { padding:3px 6px 3px 5px; gap:3px; }\n  #status.compact .chip small { display:none; }\n  #chips .chip { cursor:pointer; }\n  #chipTip { position:fixed; z-index:5; left:0; right:0; margin:0 auto; width:fit-content; max-width:min(92vw, 420px); padding:8px 12px; border-radius:12px;\n    background:#1d1636; border:1px solid #3a2f5c; color:var(--text); font-size:14px; line-height:1.3; text-align:center; pointer-events:none;\n    opacity:0; transition:opacity .15s; box-shadow:0 6px 20px rgba(0,0,0,.5); }\n  #chipTip.show { opacity:1; }\n  .chip { display:flex; align-items:center; gap:5px; padding:3px 9px 3px 6px; border-radius:10px; font-size:12px; line-height:1;\n    background:#1d1636; border:1px solid #3a2f5c; color:var(--muted); white-space:nowrap; flex:0 0 auto; }\n  .chip b { font-family:'Russo One', sans-serif; font-weight:400; font-size:14px; color:var(--text); }\n  .chip small { font-size:10px; text-transform:uppercase; letter-spacing:.04em; }\n  .chip .ci { font-size:15px; }\n  #dblBtn { font-weight:400; }\n  #dblBtn.empty { opacity:.4; }\n  #dblBtn.ready { border-color:#ffd54a; color:#ffd54a; box-shadow:0 0 0 1px rgba(255,213,74,.25); }\n  #dblBtn.armed { background:#ffd54a; border-color:#ffd54a; color:#1a1300; }\n  #dblBtn.armed b { color:#1a1300; }\n  .chip.ufo { border-color:#7fdc5c; color:#9dff7a; }\n  .chip.fever { border-color:#ff7eb6; color:#ff9fc9; }\n  .chip.chain { border-color:#8fe03a; color:#c4ff8a; }\n  .chip.cat { border-color:#ffc078; color:#ffd3a3; }\n  .chip.peng { border-color:#8fd3ff; color:#bfe6ff; }\n  .chip.bean { border-color:#5fcf4f; color:#9cf07a; }\n  .chip.moon { border-color:#ff5a4a; color:#ff9a8a; }\n  .chip.rocket { border-color:#ff7a3d; color:#ffab7a; }\n  .chip.missile { border-color:#ff5a6e; color:#ff9aa6; }\n  .chip.steer { border-color:#5ff0e0; color:#9ff7ee; }\n";
+  st.textContent = "  #status { width:100%; max-width:var(--w,480px); display:flex; align-items:center; gap:6px; padding:0 12px 6px; min-height:34px; overflow:hidden; }\n  #chips { display:flex; gap:6px; flex:1 1 auto; min-width:0; overflow-x:auto; scrollbar-width:none; -webkit-overflow-scrolling:touch; }\n  #chips::-webkit-scrollbar { display:none; }\n  #chips.more { -webkit-mask-image:linear-gradient(to right, #000 calc(100% - 28px), transparent); mask-image:linear-gradient(to right, #000 calc(100% - 28px), transparent); }\n  #status.compact .chip { padding:3px 6px 3px 5px; gap:3px; }\n  #status.compact .chip small { display:none; }\n  #chips .chip { cursor:pointer; }\n  #chipTip { position:fixed; z-index:5; left:0; right:0; margin:0 auto; width:fit-content; max-width:min(92vw, 420px); padding:8px 12px; border-radius:12px;\n    background:#1d1636; border:1px solid #3a2f5c; color:var(--text); font-size:14px; line-height:1.3; text-align:center; pointer-events:none;\n    opacity:0; transition:opacity .15s; box-shadow:0 6px 20px rgba(0,0,0,.5); }\n  #chipTip.show { opacity:1; }\n  .chip { display:flex; align-items:center; gap:5px; padding:3px 9px 3px 6px; border-radius:10px; font-size:12px; line-height:1;\n    background:#1d1636; border:1px solid #3a2f5c; color:var(--muted); white-space:nowrap; flex:0 0 auto; }\n  .chip b { font-family:'Russo One', sans-serif; font-weight:400; font-size:14px; color:var(--text); }\n  .chip small { font-size:10px; text-transform:uppercase; letter-spacing:.04em; }\n  .chip .ci { font-size:15px; }\n  #dblBtn { font-weight:400; }\n  #dblBtn.empty { opacity:.4; }\n  #dblBtn.ready { border-color:#ffd54a; color:#ffd54a; box-shadow:0 0 0 1px rgba(255,213,74,.25); }\n  #dblBtn.armed { background:#ffd54a; border-color:#ffd54a; color:#1a1300; }\n  #dblBtn.armed b { color:#1a1300; }\n  #frzBtn { font-weight:400; flex:0 0 auto; }\n  #frzBtn.off { display:none; }\n  #frzBtn.ready { border-color:#9ad7ff; color:#bfe6ff; }\n  #frzBtn.danger { animation:frzPulse 1s ease-in-out infinite; }\n  @keyframes frzPulse { 50% { box-shadow:0 0 0 3px rgba(154,215,255,.55); } }\n  #frzBtn.armed { background:#9ad7ff; border-color:#9ad7ff; color:#0d2236; animation:none; }\n  #frzBtn.armed b { color:#0d2236; }\n  .chip.ufo { border-color:#7fdc5c; color:#9dff7a; }\n  .chip.fever { border-color:#ff7eb6; color:#ff9fc9; }\n  .chip.chain { border-color:#8fe03a; color:#c4ff8a; }\n  .chip.cat { border-color:#ffc078; color:#ffd3a3; }\n  .chip.peng { border-color:#8fd3ff; color:#bfe6ff; }\n  .chip.bean { border-color:#5fcf4f; color:#9cf07a; }\n  .chip.moon { border-color:#ff5a4a; color:#ff9a8a; }\n  .chip.rocket { border-color:#ff7a3d; color:#ffab7a; }\n  .chip.missile { border-color:#ff5a6e; color:#ff9aa6; }\n  .chip.steer { border-color:#5ff0e0; color:#9ff7ee; }\n";
   document.head.appendChild(st);
-  document.getElementById('hud').insertAdjacentHTML('afterend', '<div id="status">\n    <button id="dblBtn" class="chip" aria-label="Double barrel: tap to arm"><span class="ci">⇈</span><span><b id="dblN">0</b> <small>Double barrel</small></span></button>\n    <span id="chips"></span>\n  </div>');
+  document.getElementById('hud').insertAdjacentHTML('afterend', '<div id="status">\n    <button id="dblBtn" class="chip" aria-label="Double barrel: tap to arm"><span class="ci">⇈</span><span><b id="dblN">0</b> <small>Double barrel</small></span></button>\n    <button id="frzBtn" class="chip" aria-label="Freeze: tap to use on this shot"><span class="ci">❄</span><span><b id="frzN">0</b> <small>Freeze</small></span></button>\n    <span id="chips"></span>\n  </div>');
   document.body.insertAdjacentHTML('beforeend', '<div id="chipTip" role="status" aria-live="polite"></div>');
 })();
 const cv = document.getElementById('c');
@@ -3838,7 +3852,8 @@ function updateHud() {
   const speedNote = fast ? 'Speed ' + spd : speedMult > 1.05 ? 'Speeding up ' + spd : '';
   updateStatus();
   $('hint').textContent = mode === 'run' ? (steerShot && queue > 0 ? 'Drag to steer the stream' : doubleShot ? 'Double barrel!' : speedNote) : mode === 'over' ? 'Game over'
-    : armed ? 'Double barrel ready: aim and fire' : 'Drag to aim, let go to fire';
+    : armed && freezeArmed ? 'Double barrel and freeze ready' : armed ? 'Double barrel ready: aim and fire'
+    : freezeArmed ? 'Freeze ready: nothing moves after this shot' : 'Drag to aim, let go to fire';
 }
 function showOver() {
   Sound.play('over');
@@ -3878,6 +3893,8 @@ $('fastBtn').onclick = () => { fast = !fast; updateHud(); };
 $('recallBtn').onclick = recall;
 function toggleDouble() { if (mode === 'aim' && S.barrels > 0) { armed = !armed; if (armed) Sound.play('arm'); updateHud(); } }
 $('dblBtn').onclick = toggleDouble;
+function toggleFreeze() { if (mode === 'aim' && S.freezes > 0) { freezeArmed = !freezeArmed; if (freezeArmed) Sound.play('freeze'); updateHud(); } }
+$('frzBtn').onclick = toggleFreeze;
 function soundLabel() { $('soundBtn').textContent = Sound.on ? '🔊 Sound: on' : '🔇 Sound: off'; }
 $('soundBtn').onclick = () => { Sound.toggle(); soundLabel(); };
 soundLabel();
@@ -3912,13 +3929,19 @@ function updateStatus() {
   if (pw.missile || (live && missileShot)) chips.push(['missile', '🎯', pw.missile, turns(pw.missile, 'shot', 'shots') + ' left', 'Guided missiles: 1 ball in 30 hunts down a block, up to 3 a shot']);
   if (pw.steer || (live && steerShot)) chips.push(['steer', '🕹', pw.steer || 0, turns(pw.steer, 'shot', 'shots') + ' left', 'Steering joystick: drag while the balls are coming out to steer the rest']);
   const cls = n === 0 ? 'empty' : armed ? 'armed' : mode === 'aim' ? 'ready' : '';
-  const key = n + cls + JSON.stringify(chips);
+  // freeze button: only while one is stored; it pulses when the bottom row is in danger
+  const fz = S.freezes || 0, m = moon();
+  const danger = mode === 'aim' && (S.blocks.some(b => b.r >= ROWS - 1) || (m && m.r0 + 3 >= ROWS));
+  const fcls = fz === 0 ? 'off' : freezeArmed ? 'armed' : mode === 'aim' ? 'ready' + (danger ? ' danger' : '') : '';
+  const key = n + cls + fz + fcls + JSON.stringify(chips);
   if (key === statusShown) return;
   const grew = chips.length > chipTips.length;
   statusShown = key;
   chipTips = chips.map(c => c[4]);
   $('dblN').textContent = n;
   $('dblBtn').className = 'chip ' + cls;
+  $('frzN').textContent = fz;
+  $('frzBtn').className = 'chip ' + fcls;
   $('chips').innerHTML = chips.map(([k, ic, v, l, tip], i) =>
     `<span class="chip ${k}" data-i="${i}" role="button" tabindex="0" aria-label="${esc(v)} ${l}. ${esc(tip)}"><span class="ci">${ic}</span><span><b>${esc(v)}</b> <small>${l}</small></span></span>`).join('');
   if (grew) $('chips').scrollLeft = 0;   // a new arrival may be urgent: show the start of the row
