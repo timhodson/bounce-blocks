@@ -19,20 +19,20 @@ const ITEMS = {
   zapH:    { good: true, tint: '#7fdcff' },
   zapV:    { good: true, tint: '#7fdcff' },
   zapX:    { good: true, tint: '#7fdcff' },
-  scatter: { good: true, tint: '#ff7ad9', icon: '🎲', bg: '#4a1b3d' },
-  fire:    { good: true, tint: '#ff8a3d', icon: '🔥', bg: '#4d2410' },
-  life:    { good: true, tint: '#5fd4ff', icon: '🛟', bg: '#103a4a' },
-  split:   { good: true, tint: '#b9a8ff', icon: '🔀', bg: '#2b2a55' },
-  freeze:  { good: true, tint: '#9ad7ff', icon: '❄️', bg: '#173450' },
+  scatter: { good: true, tint: '#ff7ad9', icon: 'scatter', bg: '#4a1b3d' },
+  fire:    { good: true, tint: '#ff8a3d', icon: 'fire', bg: '#4d2410' },
+  life:    { good: true, tint: '#5fd4ff', icon: 'life', bg: '#103a4a' },
+  split:   { good: true, tint: '#b9a8ff', icon: 'split', bg: '#2b2a55' },
+  freeze:  { good: true, tint: '#9ad7ff', icon: 'freeze', bg: '#173450' },
   halve:   { good: true, tint: '#7ef0a8', text: '½', bg: '#1d3b2c', fg: '#7ef0a8' },
   hole:    { good: false },
   portalIn:  { good: true, tint: '#ff9a3d' },
   portalOut: { good: true, tint: '#5fd4ff' },
   double:  { good: false, tint: '#ff4a6a', text: '×2', bg: '#5a1020', fg: '#ff8a9a' },
   // power-ups hidden inside blocks: collect one and it lasts for your next 3 shots
-  rocketPU:  { good: true, icon: '🚀', bg: '#4a2410', pickup: true },
-  missilePU: { good: true, icon: '🎯', bg: '#3a1420', pickup: true },
-  steerPU:   { good: true, icon: '🕹', bg: '#123a3a', pickup: true },
+  rocketPU:  { good: true, icon: 'rocket', bg: '#4a2410', pickup: true },
+  missilePU: { good: true, icon: 'missile', bg: '#3a1420', pickup: true },
+  steerPU:   { good: true, icon: 'steer', bg: '#123a3a', pickup: true },
 };
 
 // ---------- state ----------
@@ -115,19 +115,19 @@ function statsTable(gameOver) {
   let html = '<div class="tiles">';
   for (const k of gameOver ? ['blocks', 'bestShot', 'time', 'maxBalls'] : HEADLINE) {
     const r = row(k);
-    html += `<div class="tile${r.isNew ? ' new' : ''}"><small>${SHORT[k]}</small><b>${fmtStat(k, r.cur)}${r.isNew ? ' ★' : ''}</b><span>best ${fmtStat(k, r.bestV)}</span></div>`;
+    html += `<div class="tile${r.isNew ? ' new' : ''}"><small>${SHORT[k]}</small><b>${fmtStat(k, r.cur)}${r.isNew ? ' ' + iconSVG('star') : ''}</b><span>best ${fmtStat(k, r.bestV)}</span></div>`;
   }
   html += '</div><details class="more"><summary>More stats</summary><table class="stats"><tr><th></th><th>This game</th><th>Best</th><th>All games</th></tr>';
   for (const [k, label] of STAT_DEFS) {
     const r = row(k);
     if (!r.cur && !(a.best[k] || 0) && !['level', 'shots', 'blocks', 'time'].includes(k)) continue;   // never happened yet
     const tot = (k === 'level' || k === 'maxBalls' || k === 'bestShot') ? '' : fmtStat(k, (a.total[k] || 0) + (done ? 0 : r.cur));
-    html += `<tr class="${r.isNew ? 'new' : ''}"><td>${label}</td><td>${fmtStat(k, r.cur)}${r.isNew ? ' ★' : ''}</td><td>${fmtStat(k, r.bestV)}</td><td>${tot}</td></tr>`;
+    html += `<tr class="${r.isNew ? 'new' : ''}"><td>${label}</td><td>${fmtStat(k, r.cur)}${r.isNew ? ' ' + iconSVG('star') : ''}</td><td>${fmtStat(k, r.bestV)}</td><td>${tot}</td></tr>`;
   }
   const games = a.games + (done ? 0 : 1);
   const recent = historyList(10);
   if (recent) html += `</table></details><details class="more"><summary>Recent games</summary>${recent}`;
-  return html + `</table></details><p class="statfoot">Game ${esc(games.toLocaleString())} · ★ = new best</p>`;
+  return html + `</table></details><p class="statfoot">Game ${esc(games.toLocaleString())} · ${iconSVG('star')} = new best</p>`;
 }
 
 function newGame() {
@@ -729,13 +729,13 @@ function triggerItem(it, ball) {
     case 'steerPU':
       S.power.steer = (S.power.steer || 0) + STEER_SHOTS; removeItem(it);
       burst(cx, cy, '#5ff0e0', 18);
-      floatText(cx, cy - 0.3, `🕹 Steer the stream · ${STEER_SHOTS} shots`, '#5ff0e0');
+      floatText(cx, cy - 0.3, `{steer} Steer the stream · ${STEER_SHOTS} shots`, '#5ff0e0');
       updateHud(); break;
     case 'rocketPU': case 'missilePU': {
       const k = it.kind === 'rocketPU' ? 'rocket' : 'missile';
       S.power[k] = (S.power[k] || 0) + PU_SHOTS; removeItem(it);
       burst(cx, cy, '#ffd54a', 16);
-      floatText(cx, cy - 0.3, k === 'rocket' ? `🚀 1 in ${ROCKET_EVERY} · ${PU_SHOTS} shots` : `🎯 1 in ${MISSILE_EVERY}, max ${MISSILE_MAX} · ${PU_SHOTS} shots`, '#ffd54a');
+      floatText(cx, cy - 0.3, k === 'rocket' ? `{rocket} 1 in ${ROCKET_EVERY} · ${PU_SHOTS} shots` : `{missile} 1 in ${MISSILE_EVERY}, max ${MISSILE_MAX} · ${PU_SHOTS} shots`, '#ffd54a');
       updateHud(); break;
     }
     case 'zapH': case 'zapV': case 'zapX': {
@@ -767,8 +767,8 @@ function triggerItem(it, ball) {
     case 'freeze':
       // stored for later (up to FREEZE_MAX); with a full store it freezes the next turn straight away
       removeItem(it); burst(cx, cy, '#9ad7ff', 14);
-      if ((S.freezes || 0) < FREEZE_MAX) { S.freezes = (S.freezes || 0) + 1; st('freezes'); floatText(cx, cy - 0.3, '❄ Freeze stored', '#9ad7ff'); }
-      else { freezeNext = true; floatText(cx, cy - 0.3, '❄ Frozen next turn', '#9ad7ff'); }
+      if ((S.freezes || 0) < FREEZE_MAX) { S.freezes = (S.freezes || 0) + 1; st('freezes'); floatText(cx, cy - 0.3, '{freeze} Freeze stored', '#9ad7ff'); }
+      else { freezeNext = true; floatText(cx, cy - 0.3, '{freeze} Frozen next turn', '#9ad7ff'); }
       break;
     case 'halve':
       for (const b of areaBlocks(it.c, it.r)) { b.hp = Math.ceil(b.hp / 2); b.flash = 0.2; }
@@ -806,7 +806,7 @@ function boardCleared() {
   clearedThisTurn = true;
   st('clears');
   S.barrels++;
-  banner = { t: 0, life: 2.8, title: 'BOARD CLEARED!', sub: '+1 Double barrel ⇈', clear: true };
+  banner = { t: 0, life: 2.8, title: 'BOARD CLEARED!', sub: '+1 Double barrel {dbl}', clear: true };
   const cols = ['#ffd54a', '#ff7ad9', '#7ef0a8', '#5fd4ff', '#ff8a3d', '#b9a8ff', '#fff'];
   for (let i = 0; i < 160; i++) {
     parts.push({ x: Math.random() * W, y: -0.3 - Math.random() * 2, vx: (Math.random() - 0.5) * 2,
@@ -1028,7 +1028,7 @@ function ufoDestroyed() {
       clone: true, extra: true, inside: new Set(), color: '#9dff7a' };
     fixAngle(o); balls.push(o);
   }
-  banner = { t: 0, life: 2.8, title: 'UFO DOWN!', sub: stolen ? `${stolen} stolen balls back · +1 Double barrel ⇈` : '+1 Double barrel ⇈' };
+  banner = { t: 0, life: 2.8, title: 'UFO DOWN!', sub: stolen ? `${stolen} stolen balls back · +1 Double barrel {dbl}` : '+1 Double barrel {dbl}' };
 }
 
 function drawBeam(u, time) {
@@ -1306,7 +1306,7 @@ function landGoldEgg() {
   Sound.play('clear'); st('goldeggs');
   if (mode === 'run') collected += 10; else S.balls += 10;
   S.barrels = (S.barrels || 0) + 1;
-  floatText(goldEgg.x, FLOOR - 1, '+10 balls · +1 ⇈', '#ffd54a');
+  floatText(goldEgg.x, FLOOR - 1, '+10 balls · +1 {dbl}', '#ffd54a');
   goldEgg = null;
   if (sc) endBeanstalk('gold');
   updateHud();
@@ -1611,7 +1611,7 @@ function finishMoon() {
   S.scene = null;
   for (const b of [...S.blocks]) damage(b, b.hp);
   S.barrels = (S.barrels || 0) + 5;
-  banner = { t: 0, life: 3, title: 'DOOM ORB DESTROYED!', sub: 'Board cleared · +5 Double barrels ⇈', clear: true };
+  banner = { t: 0, life: 3, title: 'DOOM ORB DESTROYED!', sub: 'Board cleared · +5 Double barrels {dbl}', clear: true };
   updateHud();
 }
 // end of turn: finish any explosion, then the moon moves down with the rows
@@ -1998,7 +1998,7 @@ function iglooHit(o) {
   for (let k = 0; k < 4; k++) burst(ig.x + (Math.random() - 0.5) * 0.8, FLOOR - 0.3 - Math.random() * 0.3, k % 2 ? '#ffffff' : '#9fdcff', 22);
   flashes.push({ c: ig.x - 1, r: FLOOR - 1.2, w: 2, h: 1.2, color: '200,235,255', t: 0.4 });
   shake = 0.25; Sound.play('snowsplash');
-  banner = { t: 0, life: 2.2, title: 'SNOWSPLASH!', sub: '+1 Double barrel ⇈', hue: 200 };
+  banner = { t: 0, life: 2.2, title: 'SNOWSPLASH!', sub: '+1 Double barrel {dbl}', hue: 200 };
   for (const k of p.birds) if (!k.fall && !k.carry) { k.state = 'cheer'; k.t = 0; }   // not one mid-throw
   updateHud();
 }
@@ -2342,7 +2342,7 @@ function drawCannon(time) {
   const n = mode === 'run' && queue > 0 ? queue : S.balls, dim = mode === 'run' && queue === 0;
   const sx = signX(x), label = '×' + n;
   const bw = 0.24 + label.length * 0.12, bh = 0.3, by = FLOOR - 0.78;
-  const nb = S.barrels || 0, showDbl = nb > 0 || twinOn, dl = '⇈' + nb, dw = 0.24 + dl.length * 0.12, dy = by - 0.36;
+  const nb = S.barrels || 0, showDbl = nb > 0 || twinOn, dl = '{dbl}' + nb, dw = 0.24 + (1 + String(nb).length) * 0.12, dy = by - 0.36;
   const top = showDbl ? dy : by;
   ctx.fillStyle = '#6a4423'; ctx.fillRect(sx - 0.03, top + 0.1, 0.06, FLOOR - top - 0.1);
   ctx.fillStyle = '#4a2e16'; ctx.beginPath(); ctx.moveTo(sx - 0.03, FLOOR); ctx.lineTo(sx, FLOOR + 0.04); ctx.lineTo(sx + 0.03, FLOOR); ctx.fill();
@@ -2578,7 +2578,7 @@ function woolHit(o) {
   S.barrels = (S.barrels || 0) + 1; st('untangles');
   for (let i = 0; i < 5; i++) burst(w.x, FLOOR - r, WOOL_COLS[i], 10);
   Sound.play('splash'); shake = 0.15;
-  banner = { t: 0, life: 2, title: 'UNTANGLED!', sub: '+1 Double barrel ⇈', hue: 320 };
+  banner = { t: 0, life: 2, title: 'UNTANGLED!', sub: '+1 Double barrel {dbl}', hue: 320 };
   if (!k.fall) { k.state = 'sit'; k.t = 0; k.sitT = 1; }
   updateHud();
 }
@@ -2827,7 +2827,7 @@ function endFever(won) {
   if (won) {
     S.barrels = (S.barrels || 0) + 1; S.balls += 5;
     Sound.play('clear');
-    banner = { t: 0, life: 2.8, title: 'FLAMINGOS FLED!', sub: '+5 balls · +1 Double barrel ⇈', hue: 330 };
+    banner = { t: 0, life: 2.8, title: 'FLAMINGOS FLED!', sub: '+5 balls · +1 Double barrel {dbl}', hue: 330 };
   } else {
     Sound.play('flap');
     banner = { t: 0, life: 2.8, title: 'FEVER OVER', sub: lost ? `The flamingos flew off with ${lost} ball${lost === 1 ? '' : 's'}` : 'The flamingos flew away', hue: 330 };
@@ -3205,13 +3205,14 @@ function burst(x, y, color, n) {
 // ---------- rendering ----------
 // The status bar is built here, not in index.html, so a stale cached page can never leave the game
 // without it (an old page with new code used to break the layout).
+fillIcons();   // the icons in index.html (pause, undo, help text…)
 (function ensureStatusBar() {
   if (document.getElementById('status')) return;
   const old = document.getElementById('dblBtn'); if (old) old.remove();   // button from older pages
   const st = document.createElement('style');
   st.textContent = "  #status { width:100%; max-width:var(--w,480px); display:flex; align-items:center; gap:6px; padding:0 12px 6px; min-height:34px; overflow:hidden; }\n  #chips { display:flex; gap:6px; flex:1 1 auto; min-width:0; overflow-x:auto; scrollbar-width:none; -webkit-overflow-scrolling:touch; }\n  #chips::-webkit-scrollbar { display:none; }\n  #chips.more { -webkit-mask-image:linear-gradient(to right, #000 calc(100% - 28px), transparent); mask-image:linear-gradient(to right, #000 calc(100% - 28px), transparent); }\n  #status.compact .chip { padding:3px 6px 3px 5px; gap:3px; }\n  #status.compact .chip small { display:none; }\n  #chips .chip { cursor:pointer; }\n  #chipTip { position:fixed; z-index:5; left:0; right:0; margin:0 auto; width:fit-content; max-width:min(92vw, 420px); padding:8px 12px; border-radius:12px;\n    background:#1d1636; border:1px solid #3a2f5c; color:var(--text); font-size:14px; line-height:1.3; text-align:center; pointer-events:none;\n    opacity:0; transition:opacity .15s; box-shadow:0 6px 20px rgba(0,0,0,.5); }\n  #chipTip.show { opacity:1; }\n  .chip { display:flex; align-items:center; gap:5px; padding:3px 9px 3px 6px; border-radius:10px; font-size:12px; line-height:1;\n    background:#1d1636; border:1px solid #3a2f5c; color:var(--muted); white-space:nowrap; flex:0 0 auto; }\n  .chip b { font-family:'Russo One', sans-serif; font-weight:400; font-size:14px; color:var(--text); }\n  .chip small { font-size:10px; text-transform:uppercase; letter-spacing:.04em; }\n  .chip .ci { font-size:15px; }\n  #dblBtn { font-weight:400; }\n  #dblBtn.empty { opacity:.4; }\n  #dblBtn.ready { border-color:#ffd54a; color:#ffd54a; box-shadow:0 0 0 1px rgba(255,213,74,.25); }\n  #dblBtn.armed { background:#ffd54a; border-color:#ffd54a; color:#1a1300; }\n  #dblBtn.armed b { color:#1a1300; }\n  #frzBtn { font-weight:400; flex:0 0 auto; }\n  #frzBtn.off { display:none; }\n  #frzBtn.ready { border-color:#9ad7ff; color:#bfe6ff; }\n  #frzBtn.danger { animation:frzPulse 1s ease-in-out infinite; }\n  @keyframes frzPulse { 50% { box-shadow:0 0 0 3px rgba(154,215,255,.55); } }\n  #frzBtn.armed { background:#9ad7ff; border-color:#9ad7ff; color:#0d2236; animation:none; }\n  #frzBtn.armed b { color:#0d2236; }\n  .chip.ufo { border-color:#7fdc5c; color:#9dff7a; }\n  .chip.fever { border-color:#ff7eb6; color:#ff9fc9; }\n  .chip.chain { border-color:#8fe03a; color:#c4ff8a; }\n  .chip.cat { border-color:#ffc078; color:#ffd3a3; }\n  .chip.peng { border-color:#8fd3ff; color:#bfe6ff; }\n  .chip.bean { border-color:#5fcf4f; color:#9cf07a; }\n  .chip.moon { border-color:#ff5a4a; color:#ff9a8a; }\n  .chip.rocket { border-color:#ff7a3d; color:#ffab7a; }\n  .chip.missile { border-color:#ff5a6e; color:#ff9aa6; }\n  .chip.steer { border-color:#5ff0e0; color:#9ff7ee; }\n";
   document.head.appendChild(st);
-  document.getElementById('hud').insertAdjacentHTML('afterend', '<div id="status">\n    <button id="dblBtn" class="chip" aria-label="Double barrel: tap to arm"><span class="ci">⇈</span><span><b id="dblN">0</b> <small>Double barrel</small></span></button>\n    <button id="frzBtn" class="chip" aria-label="Freeze: tap to use on this shot"><span class="ci">❄</span><span><b id="frzN">0</b> <small>Freeze</small></span></button>\n    <span id="chips"></span>\n  </div>');
+  document.getElementById('hud').insertAdjacentHTML('afterend', '<div id="status">\n    <button id="dblBtn" class="chip" aria-label="Double barrel: tap to arm"><span class="ci">' + iconSVG('dbl') + '</span><span><b id="dblN">0</b> <small>Double barrel</small></span></button>\n    <button id="frzBtn" class="chip" aria-label="Freeze: tap to use on this shot"><span class="ci">' + iconSVG('snow') + '</span><span><b id="frzN">0</b> <small>Freeze</small></span></button>\n    <span id="chips"></span>\n  </div>');
   document.body.insertAdjacentHTML('beforeend', '<div id="chipTip" role="status" aria-live="polite"></div>');
 })();
 const cv = document.getElementById('c');
@@ -3278,16 +3279,16 @@ function drawBlock(b, time) {
   if (sq) ctx.restore();
   let [tx, ty] = b.shape === 'tri' ? polyCentroid(p) : [b.c + 0.5, b.r + 0.5];
   if (b.bomb) {
-    text('💣', b.c + 0.5, b.r + 0.3, 0.26, 'SIZE ' + EMOJI);
+    icon('bomb', b.c + 0.5, b.r + 0.3, 0.32);
     ty = b.r + 0.68;
   } else if (b.robot) {
-    text('🤖', b.c + 0.5, b.r + 0.3, 0.26, 'SIZE ' + EMOJI);
+    icon('robot', b.c + 0.5, b.r + 0.3, 0.32);
     ty = b.r + 0.68;
   } else if (b.cat) {
-    text('🐱', b.c + 0.5, b.r + 0.3, 0.26, 'SIZE ' + EMOJI);
+    icon('cat', b.c + 0.5, b.r + 0.3, 0.32);
     ty = b.r + 0.68;
   } else if (b.penguin) {
-    text('🐧', b.c + 0.5, b.r + 0.3, 0.26, 'SIZE ' + EMOJI);
+    icon('penguin', b.c + 0.5, b.r + 0.3, 0.32);
     ty = b.r + 0.68;
   } else if (b.spore) {
     drawSporeCell(b.c + 0.5, b.r + 0.33, 0.19, time, b.id);
@@ -3688,23 +3689,45 @@ function drawBanner() {
 
 // Draw text centred on (x, y) in cell units. Works in device pixels and centres on the
 // glyph's actual ink, so emoji and numbers sit in the middle on every platform.
+// Text on the canvas, centred on (x, y). {name} in the text draws that icon from icons.js inline.
 function text(str, x, y, size, font, color) {
   ctx.save();
   ctx.setTransform(dpr, 0, 0, dpr, shx, shy);
   ctx.font = font.replace('SIZE', (size * scale).toFixed(1) + 'px');
   ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+  if (color) ctx.fillStyle = color;
+  if (str.includes('{')) { textWithIcons(str, x, y, size); ctx.restore(); return; }
   const m = ctx.measureText(str);
   const w = m.actualBoundingBoxRight - m.actualBoundingBoxLeft;
   const h = m.actualBoundingBoxAscent + m.actualBoundingBoxDescent;
   const px = x * scale - w / 2 + m.actualBoundingBoxLeft;
   const py = y * scale + h / 2 - m.actualBoundingBoxDescent;
-  if (color) ctx.fillStyle = color;
   ctx.fillText(str, px, py);
+  ctx.restore();
+}
+function textWithIcons(str, x, y, size) {
+  const parts = str.split(/\{(\w+)\}/), px = size * scale, iw = px * 1.1, gap = px * 0.1;
+  const widths = parts.map((t, i) => i % 2 ? iw + 2 * gap : t ? ctx.measureText(t).width : 0);
+  // line the words up as the plain-text version does; the icons sit centred on the same line
+  const ref = ctx.measureText(parts.filter((t, i) => i % 2 === 0).join('') || 'H');
+  const h = ref.actualBoundingBoxAscent + ref.actualBoundingBoxDescent;
+  const py = y * scale + h / 2 - ref.actualBoundingBoxDescent;
+  let cx = x * scale - widths.reduce((a, b) => a + b, 0) / 2;
+  parts.forEach((t, i) => {
+    if (i % 2) drawIconPx(ctx, t, cx + gap + iw / 2, py - h / 2, iw, ctx.fillStyle);
+    else if (t) ctx.fillText(t, cx, py);
+    cx += widths[i];
+  });
+}
+// an icon from icons.js on the board, centred on (x, y), size in board units
+function icon(name, x, y, size, color) {
+  ctx.save();
+  ctx.setTransform(dpr, 0, 0, dpr, shx, shy);
+  drawIconPx(ctx, name, x * scale, y * scale, size * scale, color);
   ctx.restore();
 }
 const NUM = 'SIZE "Russo One", -apple-system, system-ui, sans-serif';      // numbers
 const LABEL = 'SIZE "Lilita One", -apple-system, system-ui, sans-serif';   // words
-const EMOJI = '"Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif';
 // small seeded random, so idle sparks change a few times a second instead of every frame
 function seeded(n) {
   let t = (n * 2654435761) >>> 0;
@@ -3847,11 +3870,11 @@ function drawItem(it, time) {
     ctx.beginPath(); ctx.arc(0, 0, 0.29 * pulse, 0, Math.PI * 2); ctx.fillStyle = def.bg; ctx.fill();
     ctx.lineWidth = 0.045; ctx.strokeStyle = '#ffd54a'; ctx.setLineDash([0.12, 0.07]); ctx.lineDashOffset = -time / 300; ctx.stroke(); ctx.setLineDash([]);
     ctx.restore();
-    text(def.icon, x, y, 0.28 * pop, 'SIZE ' + EMOJI);
+    icon(def.icon, x, y, 0.36 * pop);
   } else {
     ctx.beginPath(); ctx.arc(x, y, 0.3 * pulse, 0, Math.PI * 2); ctx.fillStyle = def.bg; ctx.fill();
     ctx.lineWidth = 0.035; ctx.strokeStyle = def.good ? 'rgba(255,255,255,0.5)' : '#ff4a6a'; ctx.stroke();
-    if (def.icon) text(def.icon, x, y, 0.3, 'SIZE ' + EMOJI);
+    if (def.icon) icon(def.icon, x, y, 0.38);
     else text(def.text, x, y, 0.26, NUM, def.fg);
   }
   ctx.globalAlpha = 1;
@@ -3929,7 +3952,7 @@ function showOver() {
   const prevBest = Math.max(loadAllTime().best.level || 0, ...loadHistory().map(g => g.level));
   const isNew = prevBest > 0 && S.level > prevBest, top = Math.max(best, S.level, prevBest);
   $('overInfo').innerHTML = `<div class="scores"><div class="bestline"><small>Level reached</small><b class="cur">${esc(S.level)}</b></div>`
-    + `<div class="bestline"><small>Best level</small><b>${esc(top)}</b></div></div>${isNew ? '<p class="newbest">★ New best level!</p>' : ''}`;
+    + `<div class="bestline"><small>Best level</small><b>${esc(top)}</b></div></div>${isNew ? '<p class="newbest">' + iconSVG('star') + ' New best level!</p>' : ''}`;
   $('overStats').innerHTML = statsTable(true);
   $('overUndoBtn').style.display = undoSnap ? '' : 'none';
   show('over');
@@ -3963,7 +3986,7 @@ function toggleDouble() { if (mode === 'aim' && S.barrels > 0) { armed = !armed;
 $('dblBtn').onclick = toggleDouble;
 function toggleFreeze() { if (mode === 'aim' && S.freezes > 0) { freezeArmed = !freezeArmed; if (freezeArmed) Sound.play('freeze'); updateHud(); } }
 $('frzBtn').onclick = toggleFreeze;
-function soundLabel() { $('soundBtn').textContent = Sound.on ? '🔊 Sound: on' : '🔇 Sound: off'; }
+function soundLabel() { $('soundBtn').innerHTML = Sound.on ? iconSVG('soundOn') + ' Sound: on' : iconSVG('soundOff') + ' Sound: off'; }
 $('soundBtn').onclick = () => { Sound.toggle(); soundLabel(); };
 soundLabel();
 function resetRun() { gooPulses = []; gooSplats = []; moonEntry = null; moonBoom = null; beans = []; goldEgg = null; wither = null; folding = []; chainFx = []; floats = []; winks = []; abducted = []; rockets = []; balls = []; queue = 0; steering = false; steerShot = false; beams = []; parts = []; flashes = []; aim = null; banner = null; armed = false; }
@@ -3985,17 +4008,17 @@ function updateStatus() {
   // Each chip: [class, icon, number, short label, what it means (shown when tapped)]
   const n = S.barrels || 0, chips = [];
   const turns = (k, one, many) => k === 1 ? one : many;
-  if (moon()) chips.push(['moon', '🌑', moonTurnsLeft(), turns(moonTurnsLeft(), 'turn left', 'turns left'), `Doom Orb: fill its belt with fire before it reaches the bottom. ${(moon().heat || 0)} of ${moonNeed()} balls in its glowing slot so far`]);
-  if (S.ufo && !S.ufo.leaving) chips.push(['ufo', '🛸', S.ufo.turns, turns(S.ufo.turns, 'turn', 'turns'), 'UFO: beams up your balls. Set off a bomb near it to get them back']);
-  if (S.fever) chips.push(['fever', '🦩', S.fever.turns, turns(S.fever.turns, 'turn', 'turns'), 'Flamingo Fever: a ball that hits a flamingo\'s head is eaten. Chase them all off']);
-  if (S.chain) { const c = colonyMembers().length; chips.push(['chain', '🦠', c, turns(c, 'block left', 'blocks left'), 'Spore colony: wipe out every linked block for a chain reaction']); }
-  if (S.cat && !S.cat.leave) chips.push(['cat', '🐱', S.cat.turns, turns(S.cat.turns, 'turn', 'turns'), 'Cat: hit its pile of wool on the way down for a Double barrel']);
-  if (S.peng && !S.peng.leave) chips.push(['peng', '🐧', S.peng.turns, turns(S.peng.turns, 'turn', 'turns'), 'Penguins: hit the finished igloo three times for a Double barrel']);
-  if (S.scene && S.scene.kind === 'beanstalk') { const g = S.scene.phase === 'grown'; chips.push(['bean', '🌱', g ? S.scene.turns : '?', g ? turns(S.scene.turns, 'turn', 'turns') : 'find the bean', g ? 'Beanstalk: clear its leaves for a golden egg' : 'Beanstalk: a block hides a magic bean. Break it to grow the stalk']); }
+  if (moon()) chips.push(['moon', 'orb', moonTurnsLeft(), turns(moonTurnsLeft(), 'turn left', 'turns left'), `Doom Orb: fill its belt with fire before it reaches the bottom. ${(moon().heat || 0)} of ${moonNeed()} balls in its glowing slot so far`]);
+  if (S.ufo && !S.ufo.leaving) chips.push(['ufo', 'ufo', S.ufo.turns, turns(S.ufo.turns, 'turn', 'turns'), 'UFO: beams up your balls. Set off a bomb near it to get them back']);
+  if (S.fever) chips.push(['fever', 'flamingo', S.fever.turns, turns(S.fever.turns, 'turn', 'turns'), 'Flamingo Fever: a ball that hits a flamingo\'s head is eaten. Chase them all off']);
+  if (S.chain) { const c = colonyMembers().length; chips.push(['chain', 'spore', c, turns(c, 'block left', 'blocks left'), 'Spore colony: wipe out every linked block for a chain reaction']); }
+  if (S.cat && !S.cat.leave) chips.push(['cat', 'cat', S.cat.turns, turns(S.cat.turns, 'turn', 'turns'), 'Cat: hit its pile of wool on the way down for a Double barrel']);
+  if (S.peng && !S.peng.leave) chips.push(['peng', 'penguin', S.peng.turns, turns(S.peng.turns, 'turn', 'turns'), 'Penguins: hit the finished igloo three times for a Double barrel']);
+  if (S.scene && S.scene.kind === 'beanstalk') { const g = S.scene.phase === 'grown'; chips.push(['bean', 'bean', g ? S.scene.turns : '?', g ? turns(S.scene.turns, 'turn', 'turns') : 'find the bean', g ? 'Beanstalk: clear its leaves for a golden egg' : 'Beanstalk: a block hides a magic bean. Break it to grow the stalk']); }
   const pw = S.power || {}, live = mode === 'run';
-  if (pw.rocket || (live && rocketShot)) chips.push(['rocket', '🚀', pw.rocket, turns(pw.rocket, 'shot', 'shots') + ' left', 'Rocket balls: 1 ball in 20 hits much harder']);
-  if (pw.missile || (live && missileShot)) chips.push(['missile', '🎯', pw.missile, turns(pw.missile, 'shot', 'shots') + ' left', 'Guided missiles: 1 ball in 30 hunts down a block, up to 3 a shot']);
-  if (pw.steer || (live && steerShot)) chips.push(['steer', '🕹', pw.steer || 0, turns(pw.steer, 'shot', 'shots') + ' left', 'Steering joystick: drag while the balls are coming out to steer the rest']);
+  if (pw.rocket || (live && rocketShot)) chips.push(['rocket', 'rocket', pw.rocket, turns(pw.rocket, 'shot', 'shots') + ' left', 'Rocket balls: 1 ball in 20 hits much harder']);
+  if (pw.missile || (live && missileShot)) chips.push(['missile', 'missile', pw.missile, turns(pw.missile, 'shot', 'shots') + ' left', 'Guided missiles: 1 ball in 30 hunts down a block, up to 3 a shot']);
+  if (pw.steer || (live && steerShot)) chips.push(['steer', 'steer', pw.steer || 0, turns(pw.steer, 'shot', 'shots') + ' left', 'Steering joystick: drag while the balls are coming out to steer the rest']);
   const cls = n === 0 ? 'empty' : armed ? 'armed' : mode === 'aim' ? 'ready' : '';
   // freeze button: only while one is stored; it pulses when the bottom row is in danger
   const fz = S.freezes || 0, m = moon();
@@ -4011,7 +4034,7 @@ function updateStatus() {
   $('frzN').textContent = fz;
   $('frzBtn').className = 'chip ' + fcls;
   $('chips').innerHTML = chips.map(([k, ic, v, l, tip], i) =>
-    `<span class="chip ${k}" data-i="${i}" role="button" tabindex="0" aria-label="${esc(v)} ${l}. ${esc(tip)}"><span class="ci">${ic}</span><span><b>${esc(v)}</b> <small>${l}</small></span></span>`).join('');
+    `<span class="chip ${k}" data-i="${i}" role="button" tabindex="0" aria-label="${esc(v)} ${l}. ${esc(tip)}"><span class="ci">${iconSVG(ic)}</span><span><b>${esc(v)}</b> <small>${l}</small></span></span>`).join('');
   if (grew) $('chips').scrollLeft = 0;   // a new arrival may be urgent: show the start of the row
   fitStatus();
 }
@@ -4197,10 +4220,10 @@ function installTip() {
   const el = $('installTip');
   if (installed() || localStorage.getItem('bounceblocks.noInstallTip')) { el.innerHTML = ''; return; }
   const ios = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-  const msg = installPrompt ? '<button id="installBtn">📲 Install the app</button>'
-    : ios ? 'To install: tap <b>Share</b> <span class="share">⬆︎</span> then <b>Add to Home Screen</b>.'
+  const msg = installPrompt ? '<button id="installBtn">' + iconSVG('install') + ' Install the app</button>'
+    : ios ? 'To install: tap <b>Share</b> <span class="share">' + iconSVG('share') + '</span> then <b>Add to Home Screen</b>.'
     : 'Install it from your browser\'s menu to play full screen and offline.';
-  el.innerHTML = `<span>${msg}</span><button class="x" id="installX" aria-label="Don't show again">✕</button>`;
+  el.innerHTML = `<span>${msg}</span><button class="x" id="installX" aria-label="Don't show again">${iconSVG('close')}</button>`;
   if ($('installBtn')) $('installBtn').onclick = async () => { installPrompt.prompt(); try { await installPrompt.userChoice; } catch (e) {} installPrompt = null; installTip(); };
   $('installX').onclick = () => { localStorage.setItem('bounceblocks.noInstallTip', '1'); installTip(); };
 }

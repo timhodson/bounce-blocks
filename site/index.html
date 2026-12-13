@@ -126,6 +126,8 @@
   /* help icons are drawn by the game itself (see drawHelpIcons in game.js) */
   .legend .ic { flex:0 0 40px; width:40px; height:40px; border:0; border-radius:10px; background:#1f0e3c; }
   .legend .ic.txt { display:flex; align-items:center; justify-content:center; font-size:22px; color:var(--accent); font-weight:700; }
+  /* the game's own icons (icons.js), sized to the text around them */
+  .gi { display:inline-block; width:1.15em; height:1.15em; vertical-align:-0.2em; flex:0 0 auto; }
   .good { color:#7ef0a8; } .bad { color:#ff7a8a; }
 </style>
 </head>
@@ -137,14 +139,14 @@
       <span class="lball"></span>
       <span class="ltxt"><b id="lifeBalls">0</b> <small id="lifeBallsLbl">balls</small><br><b id="lifeLeft">0</b> <small id="lifeLeftLbl">bounces</small></span>
     </div>
-    <button class="icon" id="pauseBtn" aria-label="Menu">❚❚</button>
+    <button class="icon" id="pauseBtn" aria-label="Menu"><span data-gi="pause"></span></button>
   </div>
   <div id="wrap"><canvas id="c"></canvas></div>
   <div id="bar">
-    <button class="lbl" id="undoBtn" aria-label="Undo last shot"><span class="bi">↶</span>Undo</button>
+    <button class="lbl" id="undoBtn" aria-label="Undo last shot"><span class="bi"><span data-gi="undo"></span></span>Undo</button>
     <div class="grow" id="hint">Drag to aim, let go to fire</div>
     <button class="lbl" id="fastBtn" aria-label="Fast mode" aria-pressed="false"><span class="bi">»</span><span id="fastLbl">Fast: off</span></button>
-    <button class="lbl" id="recallBtn" aria-label="Bring the balls back and end the turn"><span class="bi">⤓</span>End turn</button>
+    <button class="lbl" id="recallBtn" aria-label="Bring the balls back and end the turn"><span class="bi"><span data-gi="end"></span></span>End turn</button>
   </div>
 
   <div class="overlay" id="menu"><div class="card">
@@ -167,8 +169,8 @@
     <div id="installTip"></div>
     <p>Play with sound?</p>
     <div class="btns">
-      <button id="soundOnBtn">🔊 Sound on</button>
-      <button id="soundOffBtn">🔇 Sound off</button>
+      <button id="soundOnBtn"><span data-gi="soundOn"></span> Sound on</button>
+      <button id="soundOffBtn"><span data-gi="soundOff"></span> Sound off</button>
     </div>
   </div></div>
 
@@ -204,11 +206,11 @@
       <section class="panel on" data-panel="basics">
         <p>Drag anywhere to aim, let go to fire. Each hit takes 1 off a block. Blocks move down one row every turn. If one reaches the bottom, the game ends.</p>
         <p>Round specials on the board change your balls, help you or get in your way: see the other tabs. Specials are used up at the end of a turn once touched.</p>
-        <p>Buttons under the board: <b>↶ Undo</b> takes back your last shot (one shot only). While the balls fly, <b>» Fast</b> doubles the speed until you switch it off, and <b>⤓ End turn</b> brings all the balls back straight away. A long turn also speeds up on its own after 10 seconds; the speed shows between the buttons.</p>
-        <p><b>Double barrel ⇈</b>: tap the ⇈ button, or the signs beside the cannon, before a shot to fire two streams side by side from a twin barrel, doubling your balls for that shot. You win them by clearing the board and from several bonuses, and they save up.</p>
+        <p>Buttons under the board: <b><span data-gi="undo"></span> Undo</b> takes back your last shot (one shot only). While the balls fly, <b>» Fast</b> doubles the speed until you switch it off, and <b><span data-gi="end"></span> End turn</b> brings all the balls back straight away. A long turn also speeds up on its own after 10 seconds; the speed shows between the buttons.</p>
+        <p><b>Double barrel <span data-gi="dbl"></span></b>: tap the <span data-gi="dbl"></span> button, or the signs beside the cannon, before a shot to fire two streams side by side from a twin barrel, doubling your balls for that shot. You win them by clearing the board and from several bonuses, and they save up.</p>
         <p>The row under the score shows anything that lasts a number of turns, most urgent first. Tap a chip to see what it means. When the row is full the chips shrink to icon and number, and you can swipe it sideways.</p>
         <p>Your game saves after every turn. Close the app any time and it carries on where you left off.</p>
-        <p>Sound can be switched off from the ❚❚ menu. On iPhone, sound is silent while the ring/silent switch is set to silent.</p>
+        <p>Sound can be switched off from the <span data-gi="pause"></span> menu. On iPhone, sound is silent while the ring/silent switch is set to silent.</p>
       </section>
       <section class="panel" data-panel="balls">
         <h3>Ball modifiers</h3>
@@ -225,14 +227,14 @@
       <section class="panel" data-panel="bonus">
         <h3>Bonuses</h3>
         <div class="entry"><canvas class="ic" data-icon="zap"></canvas><span><b>Lightning</b><br>Every pass hits each block along its line: row, column or both.</span></div>
-        <div class="entry"><canvas class="ic" data-icon="freeze"></canvas><span><b>Freeze</b> <i>from level 7</i><br>Stores a freeze (up to 3). Tap <b>❄ Freeze</b> before a shot to use one: after that shot no new row comes in and nothing moves down. The button pulses when blocks reach the bottom row. Cleared the board? You get the freeze back.</span></div>
+        <div class="entry"><canvas class="ic" data-icon="freeze"></canvas><span><b>Freeze</b> <i>from level 7</i><br>Stores a freeze (up to 3). Tap <b><span data-gi="snow"></span> Freeze</b> before a shot to use one: after that shot no new row comes in and nothing moves down. The button pulses when blocks reach the bottom row. Cleared the board? You get the freeze back.</span></div>
         <div class="entry"><canvas class="ic" data-icon="halve"></canvas><span><b>Halver</b><br>Halves the blocks around it.</span></div>
         <details class="entry"><summary><canvas class="ic" data-icon="bomb"></canvas><span><b>Bomb block</b><br>Blasts the blocks around it when destroyed.</span></summary><p>It hits the 8 blocks around it for three times the level it appeared on, and the ring beyond that for the level itself.</p></details>
         <details class="entry"><summary><canvas class="ic" data-icon="chain"></canvas><span><b>Spore block</b> <i>from level 12</i><br>Hit it and gloopy strands link it to four other blocks.</span></summary><p>A dark green block with a wobbling cell inside. The first hit makes it bud: strands of goo reach out to four other blocks, spread across different rows. Hit any block in the colony and a blob of goo runs down the strands and hits every other block in it just as hard. Wipe out the whole colony for a chain reaction: goo splashes over the blocks nearby and takes a fifth off each one's number.</p></details>
         <details class="entry"><summary><canvas class="ic" data-icon="robot"></canvas><span><b>Robot block</b> <i>from level 15</i><br>Becomes a robot that stomps on blocks.</span></summary><p>While balls are flying it hops from block to block, stomping each one it lands on: a stomp takes away 30% of the block's number, and crushes a block that is down to 20 or less. It powers down after 8 stomps; the number beside it shows how many are left.</p></details>
-        <details class="entry"><summary><canvas class="ic" data-icon="cat"></canvas><span><b>Cat block</b> <i>rare, from level 10</i><br>A cat plays with your returning balls. Untangle its wool for +1 ⇈.</span></summary><p>The cat drops out, twisting upright to land on its feet. For 4 turns it prowls the floor. Some balls it pats back up into play; some it pounces on and hoards in a pile of tangled wool (lost for that turn). Once the pile is big enough, hit it with a ball on its way down to untangle it: +1 Double barrel.</p></details>
-        <details class="entry"><summary><canvas class="ic" data-icon="penguin"></canvas><span><b>Penguin block</b> <i>rare, from level 12</i><br>Penguins throw snowballs and build an igloo. Splash it for +1 ⇈.</span></summary><p>Three penguins flap down to the floor and stay for 5 turns, chasing the balls coming back down. Some they throw back up as snowballs; others they pack into ice bricks for an igloo. Once the igloo is finished, hit it three times with balls on their way down for a snowsplash: +1 Double barrel. They then start building again.</p></details>
-        <div class="entry"><span class="ic txt">⇈</span><span><b>Board clear</b><br>Clear every block on the screen for a Double barrel.</span></div>
+        <details class="entry"><summary><canvas class="ic" data-icon="cat"></canvas><span><b>Cat block</b> <i>rare, from level 10</i><br>A cat plays with your returning balls. Untangle its wool for +1 <span data-gi="dbl"></span>.</span></summary><p>The cat drops out, twisting upright to land on its feet. For 4 turns it prowls the floor. Some balls it pats back up into play; some it pounces on and hoards in a pile of tangled wool (lost for that turn). Once the pile is big enough, hit it with a ball on its way down to untangle it: +1 Double barrel.</p></details>
+        <details class="entry"><summary><canvas class="ic" data-icon="penguin"></canvas><span><b>Penguin block</b> <i>rare, from level 12</i><br>Penguins throw snowballs and build an igloo. Splash it for +1 <span data-gi="dbl"></span>.</span></summary><p>Three penguins flap down to the floor and stay for 5 turns, chasing the balls coming back down. Some they throw back up as snowballs; others they pack into ice bricks for an igloo. Once the igloo is finished, hit it three times with balls on their way down for a snowsplash: +1 Double barrel. They then start building again.</p></details>
+        <div class="entry"><span class="ic txt"><span data-gi="dbl"></span></span><span><b>Board clear</b><br>Clear every block on the screen for a Double barrel.</span></div>
       </section>
       <section class="panel" data-panel="hazards">
         <h3>Hazards</h3>
@@ -251,6 +253,7 @@
     <div class="btns"><button class="primary" id="helpClose">Got it</button></div>
   </div></div>
 
+<script src="icons.js"></script>
 <script src="game.js"></script>
 </body>
 </html>
