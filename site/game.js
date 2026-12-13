@@ -56,7 +56,7 @@ const STAT_DEFS = [
   ['blocks', 'Blocks destroyed'], ['damage', 'Damage dealt'], ['bestShot', 'Most blocks in one shot'],
   ['clears', 'Board clears'], ['bombs', 'Bombs set off'], ['zaps', 'Lightning strikes'],
   ['portals', 'Portal trips'], ['robots', 'Robots built'], ['ufos', 'UFOs shot down'],
-  ['stolen', 'Balls stolen by UFOs'], ['chains', 'Chain reactions'], ['flamingos', 'Flamingos chased off'], ['eggs', 'Eggs cracked'], ['eaten', 'Balls eaten by flamingos'], ['rockets', 'Rocket balls fired'], ['missiles', 'Missiles fired'], ['beanstalks', 'Beanstalks grown'], ['leaves', 'Bean leaves cleared'], ['goldeggs', 'Golden eggs'], ['freezes', 'Freezes stored'], ['freezesUsed', 'Freezes used'], ['moons', 'Doom Orbs destroyed'], ['cats', 'Cats freed'], ['pats', 'Balls patted by cats'], ['caught', 'Balls caught by cats and penguins'], ['wool', 'Balls tangled in wool'], ['untangles', 'Wool piles untangled'], ['penguins', 'Penguin visits'], ['snowballs', 'Snowballs thrown'], ['bricks', 'Igloo bricks laid'], ['splashes', 'Snowsplashes'], ['time', 'Time played'],
+  ['stolen', 'Balls stolen by UFOs'], ['chains', 'Chain reactions'], ['flamingos', 'Flamingos chased off'], ['eggs', 'Eggs cracked'], ['eaten', 'Balls eaten by flamingos'], ['rockets', 'Rocket balls fired'], ['missiles', 'Missiles fired'], ['beanstalks', 'Beanstalks grown'], ['leaves', 'Bean leaves cleared'], ['goldeggs', 'Golden eggs'], ['freezes', 'Freezes stored'], ['freezesUsed', 'Freezes used'], ['rescues', 'Last-row rescues'], ['moons', 'Doom Orbs destroyed'], ['cats', 'Cats freed'], ['pats', 'Balls patted by cats'], ['caught', 'Balls caught by cats and penguins'], ['wool', 'Balls tangled in wool'], ['untangles', 'Wool piles untangled'], ['penguins', 'Penguin visits'], ['snowballs', 'Snowballs thrown'], ['bricks', 'Igloo bricks laid'], ['splashes', 'Snowsplashes'], ['time', 'Time played'],
 ];
 let shotBlocks = 0;
 // Saved games and stats live in localStorage, which anyone with the device can edit, so anything
@@ -3946,7 +3946,37 @@ function updateHud() {
     : armed && freezeArmed ? 'Double barrel and freeze ready' : armed ? 'Double barrel ready: aim and fire'
     : freezeArmed ? 'Freeze ready: nothing moves after this shot' : 'Drag to aim, let go to fire';
 }
+// Last chance: when blocks come off the bottom and you hold more than RESCUE_MIN Double barrels,
+// you're offered to spend RESCUE_COST of them to blast those blocks away and keep playing.
+// (Not for the Doom Orb: if it reaches the bottom the game is over.)
+const RESCUE_MIN = 20, RESCUE_COST = 10;
+let rescueDeclined = false;
+const canRescue = () => (S.barrels || 0) > RESCUE_MIN && !moonOver() && S.blocks.some(b => b.r >= ROWS);
+function offerRescue() {
+  Sound.play('over');
+  $('rescueInfo').innerHTML = `Blocks have reached the bottom. You have <b>${esc(S.barrels)}</b> ${iconSVG('dbl')} Double barrels.`;
+  show('rescue');
+}
+function rescue() {
+  hide('rescue');
+  S.barrels -= RESCUE_COST; st('rescues');
+  const gone = S.blocks.filter(b => b.r >= ROWS);
+  S.blocks = S.blocks.filter(b => b.r < ROWS);
+  for (const b of gone) {
+    st('blocks');
+    if (b.goo && S.chain && b.goo === S.chain.id) colonyLoss(b);
+    burst(b.c + 0.5, ROWS - 0.5, '#ffd54a', 18); burst(b.c + 0.5, ROWS - 0.5, colorFor(b), 12);
+  }
+  if (S.chain && !colonyMembers().length) S.chain = null;
+  flashes.push({ c: 0, r: ROWS - 1, w: COLS, h: 1, color: '255,213,74', t: 0.5 });
+  shake = 0.5; Sound.play('bomb');
+  banner = { t: 0, life: 2.6, title: 'RESCUED!', sub: `Bottom row cleared · -${RESCUE_COST} Double barrels {dbl}`, hue: 45 };
+  rebuildMap();
+  mode = 'aim'; save(); updateHud();
+}
 function showOver() {
+  if (!rescueDeclined && canRescue()) { offerRescue(); return; }
+  rescueDeclined = false;
   Sound.play('over');
   // level reached and best level side by side; a new record lights up
   const prevBest = Math.max(loadAllTime().best.level || 0, ...loadHistory().map(g => g.level));
@@ -3979,6 +4009,8 @@ $('confirmNo').onclick = () => hide('confirm');
 $('confirmYes').onclick = () => { hide('confirm'); hide('menu'); paused = false; resetRun(); newGame(); };
 $('againBtn').onclick = () => { hide('over'); resetRun(); newGame(); };
 $('overUndoBtn').onclick = undo;
+$('rescueYes').onclick = rescue;
+$('rescueNo').onclick = () => { hide('rescue'); rescueDeclined = true; showOver(); };
 $('undoBtn').onclick = undo;
 $('fastBtn').onclick = () => { fast = !fast; updateHud(); };
 $('recallBtn').onclick = recall;
