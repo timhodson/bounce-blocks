@@ -1499,12 +1499,12 @@ function drawBeanShape(x, y, s, rot) {
 // A giant armoured moon, 3x3 cells, shoves its way in from one side. Blocks in its rows are pushed
 // across, and any forced off the far edge are blasted by its laser. It then moves down a row each turn
 // like a giant block; if it reaches the bottom the game is over. Balls bounce off it, except for one
-// glowing slot on its top or sides. Each ball that goes in feeds flame into the belt round its middle;
-// get enough in during one shot (MOON_NEED of the balls in the launcher) and a chain of explosions
-// destroys it and clears the whole board, for 5 Double barrels. Short of that, the flame dies down
-// at the end of the turn, so a stray ball can't finish it off.
+// glowing slot on its top or sides. Each ball that goes in feeds flame into the belt round its middle,
+// and the fire builds up over the turns. Once MOON_NEED of the balls in the launcher (counted when the
+// orb arrives) have gone in, a chain of explosions destroys it and clears the whole board, for
+// 5 Double barrels. A stray ball or two no longer finishes it off.
 const MOON_NEED = 0.7;
-function moonNeed() { return Math.max(1, Math.ceil((S.balls || 0) * MOON_NEED)); }
+function moonNeed(m = moon()) { return (m && m.need) || Math.max(1, Math.ceil((S.balls || 0) * MOON_NEED)); }
 const MOON_R = 1.42, SLOT_HALF = 0.19, MOON_ENTRY = 1.8, MOON_BOOM = 1.5;
 let moonEntry = null, moonBoom = null;
 function moon() { const sc = S.scene; return sc && sc.kind === 'moon' ? sc : null; }
@@ -1525,7 +1525,8 @@ function startMoon() {
   do { slot = -Math.PI - 0.35 + Math.random() * (Math.PI + 0.7); }
   while (S.lastSlot != null && Math.abs(slot - S.lastSlot) < 1.0 && ++tries < 50);
   S.lastSlot = slot;
-  S.scene = { kind: 'moon', c0, r0, side, slot, seed: 1 + (Math.random() * 1e6 | 0) };   // seed: a different surface each time
+  S.scene = { kind: 'moon', c0, r0, side, slot, seed: 1 + (Math.random() * 1e6 | 0) };
+  S.scene.need = moonNeed(S.scene); S.scene.heat = 0;   // the target is fixed now, so the belt never drains as you gain balls   // seed: a different surface each time
   // whatever sits where the orb is heading gets shot out of the way by its death ray as it rolls in
   const lo = side > 0 ? c0 : c0 - 1;            // its edge pokes into a fourth column
   const inWay = (c, r) => c >= lo && c < lo + 4 && r >= r0 && r < r0 + 3;
@@ -1618,7 +1619,6 @@ function moonTurn() {
   if (moonEntry) { while (moonEntry.targets.length) moonShoot(moonEntry.targets[0]); moonEntry = null; }
   if (moonBoom && !moonBoom.done) finishMoon();
   const m = moon(); if (!m) return;
-  m.heat = 0;   // not enough this turn: the fire dies down
   if (!freezeNext) m.r0++;
   m.slot += (Math.random() - 0.5) * 0.6;   // it turns a little each turn
   m.slot = Math.max(-Math.PI - 0.35, Math.min(0.35, m.slot));
@@ -1759,13 +1759,13 @@ function drawOrbBody(cx, cy, m, time) {
   ctx.restore();
   ctx.strokeStyle = 'rgba(20,12,26,0.7)'; ctx.lineWidth = 0.04; circle(cx, cy, R); ctx.stroke();
 }
-// How full the belt is (0..1) for this shot; once it blows, it stays full.
+// How full the belt is (0..1); once it blows, it stays full.
 function orbHeat(m = moon()) {
   if (!m) return moonBoom ? 1 : 0;
-  return m.dying ? 1 : Math.min(1, (m.heat || 0) / moonNeed());
+  return m.dying ? 1 : Math.min(1, (m.heat || 0) / moonNeed(m));
 }
 // Fire flowing along the belt round the middle, filling it from one side as balls go into the slot.
-// The level eases towards the real value, so it surges up on a hit and dies back down at the turn's end.
+// The level eases towards the real value, so it surges up on each hit.
 // (kept per orb, so the little orb on the help screen doesn't disturb the one in the game)
 const beltShown = new WeakMap();
 function drawBeltFire(cx, cy, by, m, time) {
@@ -2998,7 +2998,6 @@ function fire(dx, dy) {
   missileShot = S.power.missile > 0; if (missileShot) S.power.missile--;
   steerShot = S.power.steer > 0; if (steerShot) S.power.steer--; steering = false;
   launchIdx = 0;
-  if (moon()) moon().heat = 0;
   doubleShot = armed && S.barrels > 0;
   if (doubleShot) S.barrels--;
   armed = false;
@@ -3986,7 +3985,7 @@ function updateStatus() {
   // Each chip: [class, icon, number, short label, what it means (shown when tapped)]
   const n = S.barrels || 0, chips = [];
   const turns = (k, one, many) => k === 1 ? one : many;
-  if (moon()) chips.push(['moon', '🌑', moonTurnsLeft(), turns(moonTurnsLeft(), 'turn left', 'turns left'), 'Doom Orb: fill its belt with fire before it reaches the bottom. In one shot, get 70% of your balls into its glowing slot']);
+  if (moon()) chips.push(['moon', '🌑', moonTurnsLeft(), turns(moonTurnsLeft(), 'turn left', 'turns left'), `Doom Orb: fill its belt with fire before it reaches the bottom. ${(moon().heat || 0)} of ${moonNeed()} balls in its glowing slot so far`]);
   if (S.ufo && !S.ufo.leaving) chips.push(['ufo', '🛸', S.ufo.turns, turns(S.ufo.turns, 'turn', 'turns'), 'UFO: beams up your balls. Set off a bomb near it to get them back']);
   if (S.fever) chips.push(['fever', '🦩', S.fever.turns, turns(S.fever.turns, 'turn', 'turns'), 'Flamingo Fever: a ball that hits a flamingo\'s head is eaten. Chase them all off']);
   if (S.chain) { const c = colonyMembers().length; chips.push(['chain', '🦠', c, turns(c, 'block left', 'blocks left'), 'Spore colony: wipe out every linked block for a chain reaction']); }
