@@ -379,6 +379,8 @@ const Sound = (() => {
     ufoOut: () => ready(null, 0, true) && tone(700, 1.2, { glide: [[0.4, 500], [1.2, 1600]], vol: 0.1, vib: 70, vibRate: 6 }),
     ufoIdle: () => ready('ufoIdle', 500) && tone(520, 0.7, { vol: 0.13, vib: 120, vibRate: 9 }),
     // the orb's dying blasts: deep thuds
+    // a ball fed into the Doom Orb: a short roar that climbs as the belt fills
+    orbFeed: () => ready('orbFeed', 45, true) && (tone(140 + 420 * orbHeat(), 0.12, { type: 'sawtooth', f2: 220 + 520 * orbHeat(), vol: 0.06 }), noise(0.14, { f: 1400, type: 'bandpass', vol: 0.05 })),
     orbThud: () => ready('orbThud', 60, true) && (tone(70 + Math.random() * 30, 0.4, { f2: 30, vol: 0.4 }), noise(0.5, { f: 700, f2: 80, type: 'lowpass', vol: 0.5 })),
     // the final blast: everything sucks inwards, then a huge echoing boom 0.92s later
     orbEnd: () => ready(null, 0, true) && (noise(0.9, { f: 200, f2: 4000, q: 1.5, vol: 0.4, attack: 0.85 }), tone(400, 0.9, { f2: 1600, vol: 0.06, attack: 0.85 }), FX.orbBoom(0.92)),
@@ -1497,8 +1499,12 @@ function drawBeanShape(x, y, s, rot) {
 // A giant armoured moon, 3x3 cells, shoves its way in from one side. Blocks in its rows are pushed
 // across, and any forced off the far edge are blasted by its laser. It then moves down a row each turn
 // like a giant block; if it reaches the bottom the game is over. Balls bounce off it, except for one
-// glowing slot on its top or sides: get a ball in there and a chain of explosions destroys it and
-// clears the whole board, for 5 Double barrels.
+// glowing slot on its top or sides. Each ball that goes in feeds flame into the belt round its middle;
+// get enough in during one shot (MOON_NEED of the balls in the launcher) and a chain of explosions
+// destroys it and clears the whole board, for 5 Double barrels. Short of that, the flame dies down
+// at the end of the turn, so a stray ball can't finish it off.
+const MOON_NEED = 0.7;
+function moonNeed() { return Math.max(1, Math.ceil((S.balls || 0) * MOON_NEED)); }
 const MOON_R = 1.42, SLOT_HALF = 0.19, MOON_ENTRY = 1.8, MOON_BOOM = 1.5;
 let moonEntry = null, moonBoom = null;
 function moon() { const sc = S.scene; return sc && sc.kind === 'moon' ? sc : null; }
@@ -1529,7 +1535,7 @@ function startMoon() {
   rebuildMap();
   moonEntry = { t: 0, targets, fired: false, beams: [], cool: 0 };
   Sound.play('moon');
-  banner = { t: 0, life: 3, title: 'DOOM ORB!', sub: 'Bounce a ball into its glowing slot', hue: 0 };
+  banner = { t: 0, life: 3, title: 'DOOM ORB!', sub: 'Fill its belt with fire: keep hitting the glowing slot', hue: 0 };
 }
 function moonShoot(b) {
   moonEntry.targets.splice(moonEntry.targets.indexOf(b), 1);
@@ -1582,10 +1588,16 @@ function moonSlot(o) {
   if (d > MOON_R + R) return false;
   let da = Math.atan2(dy, dx) - m.slot; while (da > Math.PI) da -= 2 * Math.PI; while (da < -Math.PI) da += 2 * Math.PI;
   if (Math.abs(da) > SLOT_HALF) return false;
-  o.dead = true; m.dying = true;
+  // the ball is swallowed and feeds the fire in the belt
+  o.dead = true;
+  m.heat = (m.heat || 0) + 1;
+  const sx = cx + Math.cos(m.slot) * MOON_R, sy = cy + Math.sin(m.slot) * MOON_R;
+  burst(sx, sy, '#ffb040', 6);
+  if (m.heat < moonNeed()) { Sound.play('orbFeed'); return true; }
+  m.dying = true;
   moonBoom = { t: 0, x: cx, y: cy };
   Sound.play('laser');
-  banner = { t: 0, life: 2, title: 'DIRECT HIT!', sub: 'Chain reaction…', hue: 30 };
+  banner = { t: 0, life: 2, title: 'CRITICAL!', sub: 'Chain reaction…', hue: 30 };
   return true;
 }
 function finishMoon() {
@@ -1606,6 +1618,7 @@ function moonTurn() {
   if (moonEntry) { while (moonEntry.targets.length) moonShoot(moonEntry.targets[0]); moonEntry = null; }
   if (moonBoom && !moonBoom.done) finishMoon();
   const m = moon(); if (!m) return;
+  m.heat = 0;   // not enough this turn: the fire dies down
   if (!freezeNext) m.r0++;
   m.slot += (Math.random() - 0.5) * 0.6;   // it turns a little each turn
   m.slot = Math.max(-Math.PI - 0.35, Math.min(0.35, m.slot));
@@ -1737,6 +1750,7 @@ function drawOrbBody(cx, cy, m, time) {
     roundRect(wx - 0.06 * z2, cy - 0.09, 0.12 * z2, 0.15, 0.03 * z2); ctx.fill();
     if (lit) { ctx.fillStyle = 'rgba(255,220,130,0.25)'; roundRect(wx - 0.09 * z2, cy - 0.12, 0.18 * z2, 0.21, 0.05 * z2); ctx.fill(); }
   }
+  drawBeltFire(cx, cy, by, m, time);
   for (const f of orbFeat) if (f.kind !== 'crater') onOrb(cx, cy, f.lon, f.lat, rot, () => drawOrbFeature(f, time, charge));
   // shading over everything, so it reads as one lit ball
   const sh = ctx.createRadialGradient(cx - 0.45, cy - 0.55, R * 0.25, cx, cy, R);
@@ -1744,6 +1758,60 @@ function drawOrbBody(cx, cy, m, time) {
   ctx.fillStyle = sh; ctx.fillRect(cx - R, cy - R, R * 2, R * 2);
   ctx.restore();
   ctx.strokeStyle = 'rgba(20,12,26,0.7)'; ctx.lineWidth = 0.04; circle(cx, cy, R); ctx.stroke();
+}
+// How full the belt is (0..1) for this shot; once it blows, it stays full.
+function orbHeat(m = moon()) {
+  if (!m) return moonBoom ? 1 : 0;
+  return m.dying ? 1 : Math.min(1, (m.heat || 0) / moonNeed());
+}
+// Fire flowing along the belt round the middle, filling it from one side as balls go into the slot.
+// The level eases towards the real value, so it surges up on a hit and dies back down at the turn's end.
+// (kept per orb, so the little orb on the help screen doesn't disturb the one in the game)
+const beltShown = new WeakMap();
+function drawBeltFire(cx, cy, by, m, time) {
+  let f = 1;   // while it blows apart the orb is already gone from the scene: full of fire
+  if (m) {
+    const st = beltShown.get(m) || { v: 0, t: time }, dt = Math.min(0.1, Math.max(0, (time - st.t) / 1000)), target = orbHeat(m);
+    st.v += (target - st.v) * Math.min(1, dt * (target > st.v ? 10 : 2.5)); st.t = time;
+    beltShown.set(m, st); f = st.v;
+  }
+  if (!(f >= 0.004)) return;
+  const R = MOON_R, side = m ? m.side || 1 : 1;   // fills from the side it came in from
+  const len = 2 * R * f, x0 = side > 0 ? cx - R : cx + R, dir = side > 0 ? 1 : -1;
+  const hot = f > 0.85 ? 0.5 + 0.5 * Math.sin(time / 70) : 0;
+  ctx.save();
+  // the burning part of the belt, with a ragged, flickering leading edge
+  ctx.beginPath();
+  ctx.moveTo(x0, cy - by);
+  const lead = x0 + dir * len, n = 6;
+  for (let k = 0; k <= n; k++) {
+    const y = cy - by + (2 * by) * k / n;
+    const tongue = (0.05 + 0.07 * Math.sin(time / 90 + k * 2.3) ** 2) * Math.min(1, f * 6);
+    ctx.lineTo(lead + dir * tongue, y);
+  }
+  ctx.lineTo(x0, cy + by); ctx.closePath(); ctx.clip();
+  const fg = ctx.createLinearGradient(0, cy - by, 0, cy + by);
+  fg.addColorStop(0, '#7a1206'); fg.addColorStop(0.3, '#e2400e'); fg.addColorStop(0.5, `rgb(255,${150 + 60 * hot},40)`); fg.addColorStop(0.7, '#e2400e'); fg.addColorStop(1, '#6a1004');
+  ctx.fillStyle = fg; ctx.fillRect(cx - R - 0.2, cy - by, 2 * R + 0.4, 2 * by);
+  // bright streaks flowing along the belt towards the leading edge
+  ctx.globalCompositeOperation = 'lighter';
+  const step = 0.34, flow = (time / 260) % step;
+  for (let d = -step + flow, k = 0; d < len + 0.2; d += step, k++) {
+    const x = x0 + dir * d, wob = Math.sin(time / 120 + k * 1.7);
+    const yy = cy + wob * by * 0.35, rx = 0.16 + 0.05 * Math.sin(time / 80 + k), ry = by * (0.35 + 0.15 * wob * wob);
+    const sg = ctx.createRadialGradient(x, yy, 0, x, yy, rx);
+    sg.addColorStop(0, `rgba(255,${230 + 25 * hot},150,${0.7 + 0.3 * hot})`); sg.addColorStop(1, 'rgba(255,120,30,0)');
+    ctx.fillStyle = sg; ctx.beginPath(); ctx.ellipse(x, yy, rx, ry, 0, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.restore();
+  // glow spilling over the hull above and below the fire, stronger near the critical point
+  ctx.save(); ctx.globalCompositeOperation = 'lighter';
+  const a = 0.18 + 0.3 * f * f + 0.2 * hot, mx = x0 + dir * len / 2, rx = len / 2 + 0.35, ry = by * 2.6;
+  ctx.translate(mx, cy); ctx.scale(1, ry / rx);
+  const gl = ctx.createRadialGradient(0, 0, 0, 0, 0, rx);
+  gl.addColorStop(0, `rgba(255,120,30,${a})`); gl.addColorStop(0.6, `rgba(255,100,25,${a * 0.6})`); gl.addColorStop(1, 'rgba(255,90,20,0)');
+  ctx.fillStyle = gl; ctx.beginPath(); ctx.arc(0, 0, rx, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
 }
 // smokestacks, a power mast and an antenna standing on top (left out where they'd cover the slot)
 function drawOrbTop(cx, cy, m, time) {
@@ -2930,6 +2998,7 @@ function fire(dx, dy) {
   missileShot = S.power.missile > 0; if (missileShot) S.power.missile--;
   steerShot = S.power.steer > 0; if (steerShot) S.power.steer--; steering = false;
   launchIdx = 0;
+  if (moon()) moon().heat = 0;
   doubleShot = armed && S.barrels > 0;
   if (doubleShot) S.barrels--;
   armed = false;
@@ -3917,7 +3986,7 @@ function updateStatus() {
   // Each chip: [class, icon, number, short label, what it means (shown when tapped)]
   const n = S.barrels || 0, chips = [];
   const turns = (k, one, many) => k === 1 ? one : many;
-  if (moon()) chips.push(['moon', '🌑', moonTurnsLeft(), turns(moonTurnsLeft(), 'turn left', 'turns left'), 'Doom Orb: get a ball into its glowing slot before it reaches the bottom']);
+  if (moon()) chips.push(['moon', '🌑', moonTurnsLeft(), turns(moonTurnsLeft(), 'turn left', 'turns left'), 'Doom Orb: fill its belt with fire before it reaches the bottom. In one shot, get 70% of your balls into its glowing slot']);
   if (S.ufo && !S.ufo.leaving) chips.push(['ufo', '🛸', S.ufo.turns, turns(S.ufo.turns, 'turn', 'turns'), 'UFO: beams up your balls. Set off a bomb near it to get them back']);
   if (S.fever) chips.push(['fever', '🦩', S.fever.turns, turns(S.fever.turns, 'turn', 'turns'), 'Flamingo Fever: a ball that hits a flamingo\'s head is eaten. Chase them all off']);
   if (S.chain) { const c = colonyMembers().length; chips.push(['chain', '🦠', c, turns(c, 'block left', 'blocks left'), 'Spore colony: wipe out every linked block for a chain reaction']); }
