@@ -45,7 +45,12 @@
   button:disabled { opacity:.35; }
   .icon { width:46px; height:42px; padding:0; font-size:20px; }
   #bar { gap:8px; min-height:58px; }
-  #bar .grow { flex:1; text-align:center; color:var(--muted); font-size:13px; }
+  #bar .grow { flex:1; min-width:0; text-align:center; color:var(--muted); font-size:13px; }
+  /* bottom bar buttons: icon and a word, so it's clear what each one does */
+  .lbl { display:flex; align-items:center; gap:6px; min-height:44px; padding:0 12px 0 10px; font-size:15px; white-space:nowrap; flex:0 0 auto; }
+  .lbl .bi { font-size:20px; line-height:1; }
+  #fastBtn.on { background:var(--accent); border-color:var(--accent); color:#1a1300; }
+  #undoBtn.none { visibility:hidden; }
   .overlay { position:fixed; inset:0; background:rgba(8,6,16,.86); display:none; align-items:center; justify-content:center; z-index:10;
     padding:max(16px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom)); }
   .overlay.show { display:flex; }
@@ -134,10 +139,10 @@
   </div>
   <div id="wrap"><canvas id="c"></canvas></div>
   <div id="bar">
-    <button class="icon" id="undoBtn" aria-label="Undo last shot">↶</button>
+    <button class="lbl" id="undoBtn" aria-label="Undo last shot"><span class="bi">↶</span>Undo</button>
     <div class="grow" id="hint">Drag to aim, let go to fire</div>
-    <button class="icon" id="fastBtn" aria-label="Speed up">»</button>
-    <button class="icon" id="recallBtn" aria-label="Recall balls">⤓</button>
+    <button class="lbl" id="fastBtn" aria-label="Fast mode" aria-pressed="false"><span class="bi">»</span><span id="fastLbl">Fast: off</span></button>
+    <button class="lbl" id="recallBtn" aria-label="Bring the balls back and end the turn"><span class="bi">⤓</span>End turn</button>
   </div>
 
   <div class="overlay" id="menu"><div class="card">
@@ -197,7 +202,7 @@
       <section class="panel on" data-panel="basics">
         <p>Drag anywhere to aim, let go to fire. Each hit takes 1 off a block. Blocks move down one row every turn. If one reaches the bottom, the game ends.</p>
         <p>Round specials on the board change your balls, help you or get in your way: see the other tabs. Specials are used up at the end of a turn once touched.</p>
-        <p><b>»</b> speeds things up, <b>⤓</b> calls the balls back, <b>↶</b> undoes your last shot.</p>
+        <p>Buttons under the board: <b>↶ Undo</b> takes back your last shot (one shot only). While the balls fly, <b>» Fast</b> doubles the speed until you switch it off, and <b>⤓ End turn</b> brings all the balls back straight away. A long turn also speeds up on its own after 10 seconds; the speed shows between the buttons.</p>
         <p><b>Double barrel ⇈</b>: tap the ⇈ button, or the signs beside the cannon, before a shot to fire two streams side by side from a twin barrel, doubling your balls for that shot. You win them by clearing the board and from several bonuses, and they save up.</p>
         <p>The row under the score shows anything that lasts a number of turns, most urgent first. Tap a chip to see what it means. When the row is full the chips shrink to icon and number, and you can swipe it sideways.</p>
         <p>Your game saves after every turn. Close the app any time and it carries on where you left off.</p>

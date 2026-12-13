@@ -3814,14 +3814,20 @@ function hide(id) { $(id).classList.remove('show'); }
 function updateHud() {
   $('level').textContent = S.level;
   $('best').textContent = best;
+  // Undo is hidden (not just greyed) when there is nothing to undo; it keeps its space so the hint doesn't jump
   $('undoBtn').disabled = !undoSnap || mode === 'run';
+  $('undoBtn').classList.toggle('none', !undoSnap);
   $('fastBtn').style.display = $('recallBtn').style.display = mode === 'run' ? '' : 'none';
   $('undoBtn').style.display = mode === 'run' ? 'none' : '';
-  $('fastBtn').style.background = fast ? '#ffd54a' : '';
-  $('fastBtn').style.color = fast ? '#1a1300' : '';
-  $('fastBtn').textContent = speedMult > 1.05 && mode === 'run' ? speedMult.toFixed(1).replace('.0', '') + '×' : '»';
+  // a toggle: gold and "on" while fast mode is on. The actual speed (fast mode times the
+  // automatic speed-up of long turns) shows in the hint text instead of on the button.
+  $('fastBtn').classList.toggle('on', fast);
+  $('fastBtn').setAttribute('aria-pressed', fast);
+  $('fastLbl').textContent = fast ? 'Fast: on' : 'Fast: off';
+  const spd = speedMult.toFixed(1).replace('.0', '') + '×';
+  const speedNote = fast ? 'Speed ' + spd : speedMult > 1.05 ? 'Speeding up ' + spd : '';
   updateStatus();
-  $('hint').textContent = mode === 'run' ? (steerShot && queue > 0 ? 'Drag to steer the stream' : doubleShot ? 'Double barrel!' : '') : mode === 'over' ? 'Game over'
+  $('hint').textContent = mode === 'run' ? (steerShot && queue > 0 ? 'Drag to steer the stream' : doubleShot ? 'Double barrel!' : speedNote) : mode === 'over' ? 'Game over'
     : armed ? 'Double barrel ready: aim and fire' : 'Drag to aim, let go to fire';
 }
 function showOver() {
