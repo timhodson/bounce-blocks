@@ -59,6 +59,9 @@ const STAT_DEFS = [
   ['stolen', 'Balls stolen by UFOs'], ['chains', 'Chain reactions'], ['flamingos', 'Flamingos chased off'], ['eggs', 'Eggs cracked'], ['eaten', 'Balls eaten by flamingos'], ['rockets', 'Rocket balls fired'], ['missiles', 'Missiles fired'], ['beanstalks', 'Beanstalks grown'], ['leaves', 'Bean leaves cleared'], ['goldeggs', 'Golden eggs'], ['moons', 'Doom Orbs destroyed'], ['cats', 'Cats freed'], ['pats', 'Balls patted by cats'], ['caught', 'Balls caught by cats and penguins'], ['wool', 'Balls tangled in wool'], ['untangles', 'Wool piles untangled'], ['penguins', 'Penguin visits'], ['snowballs', 'Snowballs thrown'], ['bricks', 'Igloo bricks laid'], ['splashes', 'Snowsplashes'], ['time', 'Time played'],
 ];
 let shotBlocks = 0;
+// Saved games and stats live in localStorage, which anyone with the device can edit, so anything
+// read back from there is escaped before it goes into HTML.
+const esc = v => String(v).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
 function st(key, n = 1) { if (S && S.stats) S.stats[key] = (S.stats[key] || 0) + n; }
 function loadAllTime() {
   try { const a = JSON.parse(localStorage.getItem(STATS_KEY)); if (a && a.best) return a; } catch (e) {}
@@ -88,7 +91,7 @@ function historyList(n) {
   const day = t => { const d = new Date(t), now = new Date(); const diff = Math.round((new Date(now.toDateString()) - new Date(d.toDateString())) / 864e5);
     return diff === 0 ? 'Today' : diff === 1 ? 'Yesterday' : d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' }); };
   const top = Math.max(...h.map(g => g.level));
-  return '<ol class="recent">' + h.map(g => `<li${g.level === top ? ' class="top"' : ''}><b>Level ${g.level}</b><span>${fmtStat('blocks', g.blocks)} blocks · ${fmtStat('time', g.time)}${g.quit ? ' · quit' : ''}</span><small>${day(g.at)}</small></li>`).join('') + '</ol>';
+  return '<ol class="recent">' + h.map(g => `<li${g.level === top ? ' class="top"' : ''}><b>Level ${esc(g.level)}</b><span>${fmtStat('blocks', g.blocks)} blocks · ${fmtStat('time', g.time)}${g.quit ? ' · quit' : ''}</span><small>${day(g.at)}</small></li>`).join('') + '</ol>';
 }
 function fmtStat(k, v) {
   v = Math.round(v || 0);
@@ -124,7 +127,7 @@ function statsTable(gameOver) {
   const games = a.games + (done ? 0 : 1);
   const recent = historyList(10);
   if (recent) html += `</table></details><details class="more"><summary>Recent games</summary>${recent}`;
-  return html + `</table></details><p class="statfoot">Game ${games.toLocaleString()} · ★ = new best</p>`;
+  return html + `</table></details><p class="statfoot">Game ${esc(games.toLocaleString())} · ★ = new best</p>`;
 }
 
 function newGame() {
@@ -458,12 +461,19 @@ function save() {
   if (S.level > best) { best = S.level; localStorage.setItem(BEST_KEY, best); }
   updateHud();
 }
+// A saved game is only used if it has the basic shape of one; anything else starts a new game
+function saneState(s) {
+  const num = v => typeof v === 'number' && Number.isFinite(v);
+  return !!s && typeof s === 'object' && num(s.level) && s.level >= 1 && num(s.balls) && Array.isArray(s.blocks)
+    && s.blocks.every(b => b && typeof b === 'object' && num(b.c) && num(b.r) && num(b.hp));
+}
+function saneSnap(t) { try { return typeof t === 'string' && saneState(JSON.parse(t)) ? t : null; } catch (e) { return null; } }
 function load() {
   try {
     const d = JSON.parse(localStorage.getItem(SAVE_KEY));
-    if (d && d.S && Array.isArray(d.S.blocks)) {
+    if (d && saneState(d.S)) {
       S = d.S; S.barrels = S.barrels || 0; S.robots = S.robots || []; S.stats = S.stats || {}; S.flamingos = S.flamingos || []; S.eggs = S.eggs || []; S.power = S.power || { rocket: 0, missile: 0 }; oldChain();
-      for (const b of S.blocks) if (b.bomb && !b.bv) { b.bomb = Math.max(b.bomb * 2, 2); b.bv = 2; } undoSnap = d.undo || null; mode = d.over ? 'over' : 'aim';
+      for (const b of S.blocks) if (b.bomb && !b.bv) { b.bomb = Math.max(b.bomb * 2, 2); b.bv = 2; } undoSnap = saneSnap(d.undo); mode = d.over ? 'over' : 'aim';
       return true;
     }
   } catch (e) {}
@@ -3835,8 +3845,8 @@ function showOver() {
   // level reached and best level side by side; a new record lights up
   const prevBest = Math.max(loadAllTime().best.level || 0, ...loadHistory().map(g => g.level));
   const isNew = prevBest > 0 && S.level > prevBest, top = Math.max(best, S.level, prevBest);
-  $('overInfo').innerHTML = `<div class="scores"><div class="bestline"><small>Level reached</small><b class="cur">${S.level}</b></div>`
-    + `<div class="bestline"><small>Best level</small><b>${top}</b></div></div>${isNew ? '<p class="newbest">★ New best level!</p>' : ''}`;
+  $('overInfo').innerHTML = `<div class="scores"><div class="bestline"><small>Level reached</small><b class="cur">${esc(S.level)}</b></div>`
+    + `<div class="bestline"><small>Best level</small><b>${esc(top)}</b></div></div>${isNew ? '<p class="newbest">★ New best level!</p>' : ''}`;
   $('overStats').innerHTML = statsTable(true);
   $('overUndoBtn').style.display = undoSnap ? '' : 'none';
   show('over');
@@ -3910,7 +3920,7 @@ function updateStatus() {
   $('dblN').textContent = n;
   $('dblBtn').className = 'chip ' + cls;
   $('chips').innerHTML = chips.map(([k, ic, v, l, tip], i) =>
-    `<span class="chip ${k}" data-i="${i}" role="button" tabindex="0" aria-label="${v} ${l}. ${tip}"><span class="ci">${ic}</span><span><b>${v}</b> <small>${l}</small></span></span>`).join('');
+    `<span class="chip ${k}" data-i="${i}" role="button" tabindex="0" aria-label="${esc(v)} ${l}. ${esc(tip)}"><span class="ci">${ic}</span><span><b>${esc(v)}</b> <small>${l}</small></span></span>`).join('');
   if (grew) $('chips').scrollLeft = 0;   // a new arrival may be urgent: show the start of the row
   fitStatus();
 }
@@ -4126,3 +4136,8 @@ document.addEventListener('visibilitychange', () => {
   setTimeout(() => { if (!document.hidden && Sound.on && !Sound.running && !$('soundAsk').classList.contains('show')) askSound(); }, 600);
 });
 requestAnimationFrame(frame);
+
+// offline support (kept here rather than in an inline script, so the page's security policy can refuse inline scripts)
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+}
