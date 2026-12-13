@@ -4079,12 +4079,6 @@ function frame(t) {
 }
 
 if (!load()) newGame();
-// testing: add ?fever, ?beanstalk or ?moon to the address to start that scene straight away
-if (/[?&]fever\b/.test(location.search) && !S.fever && mode === 'aim') { rebuildMap(); startScene('fever'); save(); }
-if (/[?&]spore\b/.test(location.search) && mode === 'aim' && S.blocks.length && !S.blocks.some(b => b.spore)) { const b = S.blocks[0]; delete b.bomb; delete b.robot; delete b.cat; delete b.penguin; delete b.seed; b.spore = true; save(); }
-if (/[?&]penguins\b/.test(location.search) && !S.peng && mode === 'aim') { spawnPenguins({ c: 3, r: 2 }); save(); }
-if (/[?&]moon\b/.test(location.search) && !S.scene && mode === 'aim') { rebuildMap(); startScene('moon'); save(); }
-if (/[?&]beanstalk\b/.test(location.search) && !S.scene && mode === 'aim') { rebuildMap(); startScene('beanstalk'); save(); }
 rebuildMap();
 resize();
 updateHud();

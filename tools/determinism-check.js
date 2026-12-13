@@ -4,7 +4,7 @@ const { chromium } = require('playwright');
 const path = require('path');
 const URL = 'file://' + path.resolve(__dirname, '../site/index.html');
 
-async function run({ fps = 60, fast = false, stubDraw = true, query = '', shots = 25, seed = 12345, wait = 0.5 }) {
+async function run({ fps = 60, fast = false, stubDraw = true, scene = '', shots = 25, seed = 12345, wait = 0.5 }) {
   const browser = await chromium.launch();
   const page = await browser.newPage();
   await page.addInitScript(({ seed }) => {
@@ -13,9 +13,10 @@ async function run({ fps = 60, fast = false, stubDraw = true, query = '', shots 
     Math.random = () => { t = (t + 0x6D2B79F5) >>> 0; let r = Math.imul(t ^ (t >>> 15), 1 | t); r ^= r + Math.imul(r ^ (r >>> 7), 61 | r); return ((r ^ (r >>> 14)) >>> 0) / 4294967296; };
     window.requestAnimationFrame = () => 0;
   }, { seed });
-  await page.goto(URL + query);
-  const out = await page.evaluate(({ fps, fast: f, stubDraw, shots, wait }) => {
+  await page.goto(URL);
+  const out = await page.evaluate(({ fps, fast: f, stubDraw, shots, wait, scene }) => {
     if (stubDraw) window.draw = () => {};
+    if (scene && mode === 'aim') { rebuildMap(); startScene(scene); save(); }
     fast = f;
     let t = 1000; last = t;
     const step = () => { t += 1000 / fps; frame(t); };
@@ -29,7 +30,7 @@ async function run({ fps = 60, fast = false, stubDraw = true, query = '', shots 
       log.push(`${S.level}:${S.balls}:${S.blocks.map(b => b.c + ',' + b.r + ',' + b.hp).join(';')}`);
     }
     return { level: S.level, balls: S.balls, mode, blocks: S.stats.blocks, log };
-  }, { fps, fast, stubDraw, shots, wait });
+  }, { fps, fast, stubDraw, shots, wait, scene });
   await browser.close();
   return out;
 }
@@ -45,11 +46,11 @@ function cmp(name, a, b) {
   cmp('plain: normal vs fast (draw stubbed)', base, await run({ fast: true }));
   cmp('plain: 60 vs 120fps (draw running)', await run({ stubDraw: false }), await run({ fps: 120, stubDraw: false }));
   cmp('plain: wait 0.5s vs 2s between shots', base, await run({ wait: 2 }));
-  for (const q of ['?fever', '?beanstalk', '?moon']) {
-    const a = await run({ query: q, shots: 12 });
-    cmp(q + ': 60fps run twice', a, await run({ query: q, shots: 12 }));
-    cmp(q + ': 60fps vs 120fps', a, await run({ query: q, shots: 12, fps: 120 }));
-    cmp(q + ': normal vs fast', a, await run({ query: q, shots: 12, fast: true }));
-    cmp(q + ': wait 0.5s vs 2s', a, await run({ query: q, shots: 12, wait: 2 }));
+  for (const q of ['fever', 'beanstalk', 'moon']) {
+    const a = await run({ scene: q, shots: 12 });
+    cmp(q + ': 60fps run twice', a, await run({ scene: q, shots: 12 }));
+    cmp(q + ': 60fps vs 120fps', a, await run({ scene: q, shots: 12, fps: 120 }));
+    cmp(q + ': normal vs fast', a, await run({ scene: q, shots: 12, fast: true }));
+    cmp(q + ': wait 0.5s vs 2s', a, await run({ scene: q, shots: 12, wait: 2 }));
   }
 })();

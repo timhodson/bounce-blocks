@@ -22,6 +22,30 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+      # Publish only the game. Fails if site/ holds anything not on this list:
+      # add a new file here on purpose when the game needs it.
+      - name: Check only game files are published
+        run: |
+          cat > /tmp/allowed <<'LIST'
+          apple-touch-icon.png
+          fonts/OFL-lilita-one.txt
+          fonts/OFL-russo-one.txt
+          fonts/lilita-one.woff2
+          fonts/russo-one.woff2
+          game.js
+          icon-192.png
+          icon-512.png
+          index.html
+          manifest.webmanifest
+          sw.js
+          LIST
+          sed -i 's/^ *//' /tmp/allowed
+          (cd site && find . -type f | sed 's|^\./||' | LC_ALL=C sort) > /tmp/found
+          LC_ALL=C sort -o /tmp/allowed /tmp/allowed
+          if ! diff -u /tmp/allowed /tmp/found; then
+            echo "::error::site/ has files that are not on the publish list (lines with +), or is missing some (lines with -)"
+            exit 1
+          fi
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
