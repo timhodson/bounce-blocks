@@ -4229,6 +4229,7 @@ function frame(t) {
   Sound.setHum(!paused && mode === 'run' && ufoActive());
   updateStatus();
   updateLifeChip();
+  checkTips(Math.min(0.05, dt || 0.016));
   draw(t);
   if ($('help').classList.contains('show')) drawHelpIcons(t);
   requestAnimationFrame(frame);
@@ -4238,6 +4239,132 @@ if (!load()) newGame();
 rebuildMap();
 resize();
 updateHud();
+// ---------- first-time tips ----------
+// A small bubble that points at something the first time it matters: how to aim, each special on the
+// board, each power-up, the buttons and the scenes. Each tip shows once (remembered on the device),
+// at most one per turn, never over a banner or a card, and never stops play: a tap anywhere closes it.
+// "More in How to play" opens the matching help entry (help: the icon name of that entry).
+const TIP_KEY = 'bounceblocks.tips.v1';
+const tipsSeen = (() => {
+  try { const a = JSON.parse(localStorage.getItem(TIP_KEY)); if (Array.isArray(a)) return new Set(a.filter(x => typeof x === 'string')); } catch (e) {}
+  return new Set();
+})();
+function saveTips() { try { localStorage.setItem(TIP_KEY, JSON.stringify([...tipsSeen])); } catch (e) {} }
+// what a tip can point at: a spot on the board, or something in the page
+const atBoard = (x, y) => ({ x, y });
+const atEl = el => el && el.offsetParent !== null ? { el } : null;
+const atItem = kinds => { const it = S.items.find(i => !i.used && kinds.includes(i.kind)); return it ? atBoard(it.c + 0.5, it.r + 0.5) : null; };
+const atBlock = test => { const b = S.blocks.find(test); return b ? atBoard(b.c + 0.5, b.r + 0.5) : null; };
+const atChip = k => atEl(document.querySelector('#chips .chip.' + k));
+const shots = () => (S.stats && S.stats.shots) || 0;
+// in order of importance; run: shown while the balls are flying rather than while aiming
+const TIPS = [
+  { id: 'aim', basic: true, help: 'basics', text: 'Drag anywhere to aim, let go to fire. Each hit takes 1 off a block\'s number.',
+    when: () => shots() === 0 && atBlock(() => true) },
+  { id: 'orb', help: 'orb', text: 'Doom Orb! Hit its glowing slot. Every ball that goes in fills its belt with fire; fill it to blow the orb up.',
+    when: () => { const m = moon(); if (!m || m.dying) return null; const [cx, cy] = moonCentre(m); return atBoard(cx + Math.cos(m.slot) * MOON_R, cy + Math.sin(m.slot) * MOON_R); } },
+  { id: 'freezeDanger', help: 'freeze', text: 'Blocks are about to reach the bottom. Now is a good time to tap {snow} Freeze.',
+    when: () => S.freezes > 0 && S.blocks.some(b => b.r >= ROWS - 1) && atEl($('frzBtn')) },
+  { id: 'danger', basic: true, help: 'basics', text: 'If a block reaches the bottom, the game ends.',
+    when: () => atBlock(b => b.r >= ROWS - 2) },
+  { id: 'ufo', help: 'ufo', text: 'A UFO beams up your balls. Set off a bomb near it to shoot it down and get them back.', when: () => S.ufo && !S.ufo.leaving && atChip('ufo') },
+  { id: 'fever', help: 'flamingo', text: 'Flamingos eat balls that hit their heads. Hit their bodies to chase them off.', when: () => S.fever && atChip('fever') },
+  { id: 'bean', help: 'bean', text: 'A block hides a magic bean. Break it to grow a beanstalk, then clear its leaves for a golden egg.', when: () => S.scene && S.scene.kind === 'beanstalk' && atChip('bean') },
+  { id: 'colony', help: 'chain', text: 'Spore colony: hit any linked block and goo hits all of them. Wipe them all out for a chain reaction.',
+    when: () => S.chain && (() => { const b = colonyMembers()[0]; return b ? atBoard(b.c + 0.5, b.r + 0.5) : null; })() },
+  { id: 'catOut', help: 'cat', text: 'The cat pounces on returning balls. Hit its wool pile on the way down for a Double barrel.', when: () => S.cat && !S.cat.leave && atChip('cat') },
+  { id: 'pengOut', help: 'penguin', text: 'Penguins catch returning balls to build an igloo. Hit the finished igloo three times for a Double barrel.', when: () => S.peng && !S.peng.leave && atChip('peng') },
+  { id: 'cannon', basic: true, help: 'basics', text: 'Your cannon moves to where the first ball landed.',
+    when: () => shots() >= 1 && atBoard(S.launchX, FLOOR - 0.35) },
+  { id: 'hole', help: 'hole', text: 'Black hole: swallows any ball that touches it, for the rest of the turn.', when: () => atItem(['hole']) },
+  { id: 'double', help: 'double', text: 'Doubler: doubles the blocks around it. Best avoided!', when: () => atItem(['double']) },
+  { id: 'portal', help: 'portal', text: 'Portals: balls go in one colour and come out of the other.', when: () => atItem(['portalIn', 'portalOut']) },
+  { id: 'zap', help: 'zap', text: 'Lightning: every time a ball passes, it hits each block along its line.', when: () => atItem(['zapH', 'zapV', 'zapX']) },
+  { id: 'plus', help: 'plus', text: '+1 ball: hit it for an extra ball from next turn.', when: () => atItem(['plus']) },
+  { id: 'fire', help: 'fire', text: 'Fireball: a ball that touches it does double damage.', when: () => atItem(['fire']) },
+  { id: 'life', help: 'life', text: 'Extra life: a ball that touches it bounces off the floor 2 more times.', when: () => atItem(['life']) },
+  { id: 'split', help: 'split', text: 'Splitter: splits the ball in two for this turn.', when: () => atItem(['split']) },
+  { id: 'scatter', help: 'scatter', text: 'Scatter: sends the ball off in a random direction.', when: () => atItem(['scatter']) },
+  { id: 'halve', help: 'halve', text: 'Halver: halves the blocks around it.', when: () => atItem(['halve']) },
+  { id: 'freezeItem', help: 'freeze', text: 'Freeze: hit it to store a freeze you can use when things get tight.', when: () => atItem(['freeze']) },
+  { id: 'pickup', help: 'rocket', text: 'A power-up! Hit it with a ball to collect it.', when: () => atItem(['rocketPU', 'missilePU', 'steerPU']) },
+  { id: 'bomb', help: 'bomb', text: 'Bomb block: blasts the blocks around it when destroyed.', when: () => atBlock(b => b.bomb) },
+  { id: 'robot', help: 'robot', text: 'Robot block: break it and a robot stomps on blocks for you.', when: () => atBlock(b => b.robot) },
+  { id: 'spore', help: 'chain', text: 'Spore block: hit it and goo links it to four other blocks.', when: () => atBlock(b => b.spore === true) },
+  { id: 'catBlock', help: 'cat', text: 'Cat block: break it and a cat comes to play with your returning balls.', when: () => atBlock(b => b.cat) },
+  { id: 'pengBlock', help: 'penguin', text: 'Penguin block: break it and penguins come to build an igloo.', when: () => atBlock(b => b.penguin) },
+  { id: 'rocket', help: 'rocket', text: 'Rocket balls: for your next 3 shots, 1 ball in 20 hits much harder.', when: () => S.power && S.power.rocket > 0 && atChip('rocket') },
+  { id: 'missile', help: 'missile', text: 'Guided missiles: for your next 3 shots, 1 ball in 30 hunts down a block.', when: () => S.power && S.power.missile > 0 && atChip('missile') },
+  { id: 'steer', help: 'steer', text: 'Steering joystick: on your next 2 shots, drag while the balls are coming out to steer the rest.', when: () => S.power && S.power.steer > 0 && atChip('steer') },
+  { id: 'dbl', basic: true, help: 'basics', text: 'You have a Double barrel! Tap {dbl} before a shot to fire two streams at once.', when: () => S.barrels > 0 && atEl($('dblBtn')) },
+  { id: 'freezeStored', help: 'freeze', text: 'Freeze stored. Tap it before a shot: after that shot nothing moves down.', when: () => S.freezes > 0 && atEl($('frzBtn')) },
+  { id: 'chips', basic: true, help: 'basics', text: 'Tap a chip to see what it means.', when: () => atEl($('chips').firstElementChild) },
+  { id: 'undo', basic: true, help: 'basics', text: 'Bad shot? Undo takes back your last shot (just the one).', when: () => shots() >= 2 && undoSnap && atEl($('undoBtn')) },
+  { id: 'rescue', help: 'basics', text: `With more than ${RESCUE_MIN} Double barrels, you can spend ${RESCUE_COST} to clear the blocks if they reach the bottom.`, when: () => S.barrels > RESCUE_MIN && atEl($('dblBtn')) },
+  { id: 'endTurn', basic: true, run: true, text: 'Taking a while? Tap End turn to bring all the balls back.', when: () => realTime > 8 && queue === 0 && atEl($('recallBtn')) },
+  { id: 'speedUp', basic: true, run: true, text: 'Long turns speed up on their own. Tap Fast to double the speed.', when: () => speedMult > 1.05 && !fast && atEl($('fastBtn')) },
+];
+let tipShown = null, tipTimer = 0, tipCheck = 0, tipTurn = null;
+function checkTips(dt) {
+  if ((tipCheck -= dt) > 0) return;
+  tipCheck = 0.4;
+  if (tipShown) { placeTip(); return; }
+  if (!S || paused || mode === 'over' || banner || moonEntry || document.querySelector('.overlay.show')) return;
+  const turn = shots() + (mode === 'run' ? 0.5 : 0);   // one tip while aiming, one while the balls fly
+  if (turn === tipTurn) return;
+  for (const t of TIPS) {
+    if (tipsSeen.has(t.id) || !!t.run !== (mode === 'run')) continue;
+    const at = t.when(); if (!at) continue;
+    tipsSeen.add(t.id); saveTips(); tipTurn = turn;
+    showTip(t, at);
+    return;
+  }
+}
+function showTip(t, at) {
+  const el = $('tip');
+  $('tipText').innerHTML = t.text.replace(/\{(\w+)\}/g, (_, n) => iconSVG(n));
+  $('tipMore').style.display = t.help && !t.run ? '' : 'none';
+  $('tipMore').dataset.help = t.help || '';
+  tipShown = { t, at };
+  placeTip();
+  el.classList.add('show');
+  clearTimeout(tipTimer);
+  tipTimer = setTimeout(hideTip, Math.min(9000, 4000 + t.text.length * 40));
+}
+function hideTip() { clearTimeout(tipTimer); tipShown = null; $('tip').classList.remove('show'); }
+// above the thing if it is in the lower half of the screen, otherwise below it, with the arrow on it
+function placeTip() {
+  if (!tipShown) return;
+  const { t, at } = tipShown, el = $('tip'), arrow = $('tipArrow');
+  // the thing it points at has gone (a button hidden, the turn over): close it
+  if ((at.el && at.el.offsetParent === null) || (t.run && mode !== 'run')) { hideTip(); return; }
+  let x, top, bottom;
+  if (at.el) { const r = at.el.getBoundingClientRect(); x = r.left + r.width / 2; top = r.top; bottom = r.bottom; }
+  else { const r = cv.getBoundingClientRect(); x = r.left + at.x * scale; top = bottom = r.top + at.y * scale; top -= 0.35 * scale; bottom += 0.35 * scale; }
+  const vw = window.innerWidth, vh = window.innerHeight, w = el.offsetWidth, h = el.offsetHeight;
+  const above = (top + bottom) / 2 > vh * 0.5;
+  const left = Math.max(8, Math.min(vw - w - 8, x - w / 2));
+  el.style.left = left + 'px';
+  el.style.top = (above ? Math.max(8, top - h - 12) : Math.min(vh - h - 8, bottom + 12)) + 'px';
+  arrow.style.left = Math.max(12, Math.min(w - 26, x - left - 7)) + 'px';
+  arrow.className = above ? 'down' : 'up';
+}
+// opens How to play on the tab and entry the tip is about
+function openHelpAt(icon) {
+  show('help');
+  const c = icon !== 'basics' && document.querySelector(`#help canvas[data-icon="${icon}"]`);
+  const tab = c ? c.closest('.panel').dataset.panel : 'basics';
+  document.querySelector(`#help .tabs button[data-tab="${tab}"]`).click();
+  const d = c && c.closest('details'); if (d) d.open = true;
+  if (c) setTimeout(() => c.scrollIntoView({ block: 'center' }), 50);
+}
+document.addEventListener('pointerdown', e => { if (tipShown && !e.target.closest('#tipMore')) hideTip(); }, true);
+$('tipMore').onclick = () => { const h = $('tipMore').dataset.help; hideTip(); openHelpAt(h); };
+window.addEventListener('resize', () => setTimeout(placeTip, 450));
+// someone who has already played a few games knows the basics
+if (loadAllTime().games >= 3) { for (const t of TIPS) if (t.basic) tipsSeen.add(t.id); saveTips(); }
+$('tipsBtn').onclick = () => { tipsSeen.clear(); saveTips(); tipTurn = null; $('tipsBtn').textContent = 'Tips will show again'; };
+
 if (mode === 'over') showOver();
 // On load, ask about sound: phones only let audio start from a tap, so the answer doubles as
 // that tap. On a first visit, how to play follows.
