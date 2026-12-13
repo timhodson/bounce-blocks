@@ -3117,9 +3117,10 @@ function burst(x, y, color, n) {
   if (document.getElementById('status')) return;
   const old = document.getElementById('dblBtn'); if (old) old.remove();   // button from older pages
   const st = document.createElement('style');
-  st.textContent = "  #status { width:100%; max-width:var(--w,480px); display:flex; align-items:center; gap:6px; padding:0 12px 6px; min-height:34px; overflow:hidden; }\n  #chips { display:flex; gap:6px; overflow:hidden; }\n  .chip { display:flex; align-items:center; gap:5px; padding:3px 9px 3px 6px; border-radius:10px; font-size:12px; line-height:1;\n    background:#1d1636; border:1px solid #3a2f5c; color:var(--muted); white-space:nowrap; flex:0 0 auto; }\n  .chip b { font-family:'Russo One', sans-serif; font-weight:400; font-size:14px; color:var(--text); }\n  .chip small { font-size:10px; text-transform:uppercase; letter-spacing:.04em; }\n  .chip .ci { font-size:15px; }\n  #dblBtn { font-weight:400; }\n  #dblBtn.empty { opacity:.4; }\n  #dblBtn.ready { border-color:#ffd54a; color:#ffd54a; box-shadow:0 0 0 1px rgba(255,213,74,.25); }\n  #dblBtn.armed { background:#ffd54a; border-color:#ffd54a; color:#1a1300; }\n  #dblBtn.armed b { color:#1a1300; }\n  .chip.ufo { border-color:#7fdc5c; color:#9dff7a; }\n  .chip.fever { border-color:#ff7eb6; color:#ff9fc9; }\n  .chip.chain { border-color:#8fe03a; color:#c4ff8a; }\n  .chip.cat { border-color:#ffc078; color:#ffd3a3; }\n  .chip.peng { border-color:#8fd3ff; color:#bfe6ff; }\n  .chip.bean { border-color:#5fcf4f; color:#9cf07a; }\n  .chip.moon { border-color:#ff5a4a; color:#ff9a8a; }\n  .chip.rocket { border-color:#ff7a3d; color:#ffab7a; }\n  .chip.missile { border-color:#ff5a6e; color:#ff9aa6; }\n  .chip.steer { border-color:#5ff0e0; color:#9ff7ee; }\n";
+  st.textContent = "  #status { width:100%; max-width:var(--w,480px); display:flex; align-items:center; gap:6px; padding:0 12px 6px; min-height:34px; overflow:hidden; }\n  #chips { display:flex; gap:6px; flex:1 1 auto; min-width:0; overflow-x:auto; scrollbar-width:none; -webkit-overflow-scrolling:touch; }\n  #chips::-webkit-scrollbar { display:none; }\n  #chips.more { -webkit-mask-image:linear-gradient(to right, #000 calc(100% - 28px), transparent); mask-image:linear-gradient(to right, #000 calc(100% - 28px), transparent); }\n  #status.compact .chip { padding:3px 6px 3px 5px; gap:3px; }\n  #status.compact .chip small { display:none; }\n  #chips .chip { cursor:pointer; }\n  #chipTip { position:fixed; z-index:5; left:0; right:0; margin:0 auto; width:fit-content; max-width:min(92vw, 420px); padding:8px 12px; border-radius:12px;\n    background:#1d1636; border:1px solid #3a2f5c; color:var(--text); font-size:14px; line-height:1.3; text-align:center; pointer-events:none;\n    opacity:0; transition:opacity .15s; box-shadow:0 6px 20px rgba(0,0,0,.5); }\n  #chipTip.show { opacity:1; }\n  .chip { display:flex; align-items:center; gap:5px; padding:3px 9px 3px 6px; border-radius:10px; font-size:12px; line-height:1;\n    background:#1d1636; border:1px solid #3a2f5c; color:var(--muted); white-space:nowrap; flex:0 0 auto; }\n  .chip b { font-family:'Russo One', sans-serif; font-weight:400; font-size:14px; color:var(--text); }\n  .chip small { font-size:10px; text-transform:uppercase; letter-spacing:.04em; }\n  .chip .ci { font-size:15px; }\n  #dblBtn { font-weight:400; }\n  #dblBtn.empty { opacity:.4; }\n  #dblBtn.ready { border-color:#ffd54a; color:#ffd54a; box-shadow:0 0 0 1px rgba(255,213,74,.25); }\n  #dblBtn.armed { background:#ffd54a; border-color:#ffd54a; color:#1a1300; }\n  #dblBtn.armed b { color:#1a1300; }\n  .chip.ufo { border-color:#7fdc5c; color:#9dff7a; }\n  .chip.fever { border-color:#ff7eb6; color:#ff9fc9; }\n  .chip.chain { border-color:#8fe03a; color:#c4ff8a; }\n  .chip.cat { border-color:#ffc078; color:#ffd3a3; }\n  .chip.peng { border-color:#8fd3ff; color:#bfe6ff; }\n  .chip.bean { border-color:#5fcf4f; color:#9cf07a; }\n  .chip.moon { border-color:#ff5a4a; color:#ff9a8a; }\n  .chip.rocket { border-color:#ff7a3d; color:#ffab7a; }\n  .chip.missile { border-color:#ff5a6e; color:#ff9aa6; }\n  .chip.steer { border-color:#5ff0e0; color:#9ff7ee; }\n";
   document.head.appendChild(st);
   document.getElementById('hud').insertAdjacentHTML('afterend', '<div id="status">\n    <button id="dblBtn" class="chip" aria-label="Double barrel: tap to arm"><span class="ci">⇈</span><span><b id="dblN">0</b> <small>Double barrel</small></span></button>\n    <span id="chips"></span>\n  </div>');
+  document.body.insertAdjacentHTML('beforeend', '<div id="chipTip" role="status" aria-live="polite"></div>');
 })();
 const cv = document.getElementById('c');
 let ctx = cv.getContext('2d');   // let: the help screen icons borrow the drawing code with their own canvas
@@ -3879,26 +3880,66 @@ let lifeShown = '';
 let statusShown = '';
 function updateStatus() {
   if (!S) return;
+  // most urgent first: things on the board that can end the game or take balls, then scenes, then stored power-ups.
+  // Each chip: [class, icon, number, short label, what it means (shown when tapped)]
   const n = S.barrels || 0, chips = [];
-  if (S.scene && S.scene.kind === 'beanstalk') chips.push(['bean', '🌱', S.scene.phase === 'grown' ? S.scene.turns : '?', S.scene.phase === 'grown' ? (S.scene.turns === 1 ? 'turn' : 'turns') : 'find the bean']);
-  if (moon()) chips.push(['moon', '🌑', moonTurnsLeft(), moonTurnsLeft() === 1 ? 'turn left' : 'turns left']);
-  if (S.fever) chips.push(['fever', '🦩', S.fever.turns, S.fever.turns === 1 ? 'turn' : 'turns']);
-  if (S.ufo && !S.ufo.leaving) chips.push(['ufo', '🛸', S.ufo.turns, S.ufo.turns === 1 ? 'turn' : 'turns']);
-  if (S.cat && !S.cat.leave) chips.push(['cat', '🐱', S.cat.turns, S.cat.turns === 1 ? 'turn' : 'turns']);
-  if (S.peng && !S.peng.leave) chips.push(['peng', '🐧', S.peng.turns, S.peng.turns === 1 ? 'turn' : 'turns']);
-  if (S.chain) { const n = colonyMembers().length; chips.push(['chain', '🦠', n, n === 1 ? 'block left' : 'blocks left']); }
+  const turns = (k, one, many) => k === 1 ? one : many;
+  if (moon()) chips.push(['moon', '🌑', moonTurnsLeft(), turns(moonTurnsLeft(), 'turn left', 'turns left'), 'Doom Orb: get a ball into its glowing slot before it reaches the bottom']);
+  if (S.ufo && !S.ufo.leaving) chips.push(['ufo', '🛸', S.ufo.turns, turns(S.ufo.turns, 'turn', 'turns'), 'UFO: beams up your balls. Set off a bomb near it to get them back']);
+  if (S.fever) chips.push(['fever', '🦩', S.fever.turns, turns(S.fever.turns, 'turn', 'turns'), 'Flamingo Fever: a ball that hits a flamingo\'s head is eaten. Chase them all off']);
+  if (S.chain) { const c = colonyMembers().length; chips.push(['chain', '🦠', c, turns(c, 'block left', 'blocks left'), 'Spore colony: wipe out every linked block for a chain reaction']); }
+  if (S.cat && !S.cat.leave) chips.push(['cat', '🐱', S.cat.turns, turns(S.cat.turns, 'turn', 'turns'), 'Cat: hit its pile of wool on the way down for a Double barrel']);
+  if (S.peng && !S.peng.leave) chips.push(['peng', '🐧', S.peng.turns, turns(S.peng.turns, 'turn', 'turns'), 'Penguins: hit the finished igloo three times for a Double barrel']);
+  if (S.scene && S.scene.kind === 'beanstalk') { const g = S.scene.phase === 'grown'; chips.push(['bean', '🌱', g ? S.scene.turns : '?', g ? turns(S.scene.turns, 'turn', 'turns') : 'find the bean', g ? 'Beanstalk: clear its leaves for a golden egg' : 'Beanstalk: a block hides a magic bean. Break it to grow the stalk']); }
   const pw = S.power || {}, live = mode === 'run';
-  if (pw.rocket || (live && rocketShot)) chips.push(['rocket', '🚀', pw.rocket, (pw.rocket === 1 ? 'shot' : 'shots') + ' left']);
-  if (pw.missile || (live && missileShot)) chips.push(['missile', '🎯', pw.missile, (pw.missile === 1 ? 'shot' : 'shots') + ' left']);
-  if (pw.steer || (live && steerShot)) chips.push(['steer', '🕹', pw.steer || 0, (pw.steer === 1 ? 'shot' : 'shots') + ' left']);
+  if (pw.rocket || (live && rocketShot)) chips.push(['rocket', '🚀', pw.rocket, turns(pw.rocket, 'shot', 'shots') + ' left', 'Rocket balls: 1 ball in 20 hits much harder']);
+  if (pw.missile || (live && missileShot)) chips.push(['missile', '🎯', pw.missile, turns(pw.missile, 'shot', 'shots') + ' left', 'Guided missiles: 1 ball in 30 hunts down a block']);
+  if (pw.steer || (live && steerShot)) chips.push(['steer', '🕹', pw.steer || 0, turns(pw.steer, 'shot', 'shots') + ' left', 'Steering joystick: drag while the balls are coming out to steer the rest']);
   const cls = n === 0 ? 'empty' : armed ? 'armed' : mode === 'aim' ? 'ready' : '';
   const key = n + cls + JSON.stringify(chips);
   if (key === statusShown) return;
+  const grew = chips.length > chipTips.length;
   statusShown = key;
+  chipTips = chips.map(c => c[4]);
   $('dblN').textContent = n;
   $('dblBtn').className = 'chip ' + cls;
-  $('chips').innerHTML = chips.map(([k, ic, v, l]) => `<span class="chip ${k}"><span class="ci">${ic}</span><span><b>${v}</b> <small>${l}</small></span></span>`).join('');
+  $('chips').innerHTML = chips.map(([k, ic, v, l, tip], i) =>
+    `<span class="chip ${k}" data-i="${i}" role="button" tabindex="0" aria-label="${v} ${l}. ${tip}"><span class="ci">${ic}</span><span><b>${v}</b> <small>${l}</small></span></span>`).join('');
+  if (grew) $('chips').scrollLeft = 0;   // a new arrival may be urgent: show the start of the row
+  fitStatus();
 }
+// Full labels when they fit; icon and number only when they don't; if even that is too wide the row
+// scrolls sideways with a fade at the right edge. The row never wraps, so the board doesn't jump.
+let chipTips = [];
+function fitStatus() {
+  const st = $('status'), row = $('chips');
+  if (!st || !row) return;
+  st.classList.remove('compact');
+  if (row.scrollWidth > row.clientWidth + 1) st.classList.add('compact');
+  row.classList.toggle('more', row.scrollWidth > row.clientWidth + 1 && row.scrollLeft + row.clientWidth < row.scrollWidth - 1);
+}
+$('chips').addEventListener('scroll', () => {
+  const row = $('chips');
+  row.classList.toggle('more', row.scrollLeft + row.clientWidth < row.scrollWidth - 1);
+}, { passive: true });
+window.addEventListener('resize', () => setTimeout(fitStatus, 450));
+if (document.fonts) document.fonts.ready.then(fitStatus);
+// tap a chip to see what it means
+let chipTipTimer = 0;
+function showChipTip(text) {
+  const tip = $('chipTip'), r = $('status').getBoundingClientRect();
+  tip.textContent = text;
+  tip.style.top = (r.bottom + 4) + 'px';
+  tip.classList.add('show');
+  clearTimeout(chipTipTimer);
+  chipTipTimer = setTimeout(() => tip.classList.remove('show'), 2800);
+}
+function onChipTap(e) {
+  const c = e.target.closest('#chips .chip');
+  if (c && chipTips[c.dataset.i]) showChipTip(chipTips[c.dataset.i]);
+}
+$('chips').addEventListener('click', onChipTap);
+$('chips').addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onChipTap(e); } });
 function updateLifeChip() {
   let n = 0, left = 0;
   if (mode === 'run') for (const o of balls) if (o.lives > 0) { n++; left += o.lives; }
