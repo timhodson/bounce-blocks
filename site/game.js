@@ -733,7 +733,7 @@ function triggerItem(it, ball) {
       const k = it.kind === 'rocketPU' ? 'rocket' : 'missile';
       S.power[k] = (S.power[k] || 0) + PU_SHOTS; removeItem(it);
       burst(cx, cy, '#ffd54a', 16);
-      floatText(cx, cy - 0.3, k === 'rocket' ? `🚀 1 in ${ROCKET_EVERY} · ${PU_SHOTS} shots` : `🎯 1 in ${MISSILE_EVERY} · ${PU_SHOTS} shots`, '#ffd54a');
+      floatText(cx, cy - 0.3, k === 'rocket' ? `🚀 1 in ${ROCKET_EVERY} · ${PU_SHOTS} shots` : `🎯 1 in ${MISSILE_EVERY}, max ${MISSILE_MAX} · ${PU_SHOTS} shots`, '#ffd54a');
       updateHud(); break;
     }
     case 'zapH': case 'zapV': case 'zapX': {
@@ -1085,8 +1085,8 @@ function drawUfo(u, time) {
 // ---------- power-ups: rocket balls and guided missiles ----------
 // Now and then a destroyed block reveals a power-up. A ball that touches it collects it, and it
 // lasts for your next 3 shots: 1 ball in 20 is a rocket (big damage), 1 in 30 a guided missile
-// that homes in on a block and destroys it, wherever you aimed.
-const ROCKET_EVERY = 20, MISSILE_EVERY = 30, PU_SHOTS = 3;
+// that homes in on a block and destroys it, wherever you aimed, up to MISSILE_MAX a shot.
+const ROCKET_EVERY = 20, MISSILE_EVERY = 30, MISSILE_MAX = 3, PU_SHOTS = 3;
 // Rarest of all: the steering joystick. For 2 shots you can drag while the stream is still
 // coming out to change where the rest of the balls go. Random reveals are rare (0.25%), but if
 // one hasn't turned up for STEER_GAP levels the next block destroyed is sure to hide one.
@@ -1107,7 +1107,7 @@ function maybeReveal(b) {
 function rocketPower() { return Math.max(4, Math.ceil(S.level / 4)); }
 // which balls in the stream are special: every Nth, and with a short stream the last one or two
 function streamKind(i, total) {
-  if (missileShot && (i % MISSILE_EVERY === MISSILE_EVERY - 1 || (total < MISSILE_EVERY && i === total - 1))) return 'missile';
+  if (missileShot && ((i % MISSILE_EVERY === MISSILE_EVERY - 1 && i < MISSILE_EVERY * MISSILE_MAX) || (total < MISSILE_EVERY && i === total - 1))) return 'missile';
   if (rocketShot && (i % ROCKET_EVERY === ROCKET_EVERY - 1 || (total < ROCKET_EVERY && i === Math.max(0, total - (missileShot ? 2 : 1))))) return 'rocket';
   return null;
 }
@@ -3909,7 +3909,7 @@ function updateStatus() {
   if (S.scene && S.scene.kind === 'beanstalk') { const g = S.scene.phase === 'grown'; chips.push(['bean', '🌱', g ? S.scene.turns : '?', g ? turns(S.scene.turns, 'turn', 'turns') : 'find the bean', g ? 'Beanstalk: clear its leaves for a golden egg' : 'Beanstalk: a block hides a magic bean. Break it to grow the stalk']); }
   const pw = S.power || {}, live = mode === 'run';
   if (pw.rocket || (live && rocketShot)) chips.push(['rocket', '🚀', pw.rocket, turns(pw.rocket, 'shot', 'shots') + ' left', 'Rocket balls: 1 ball in 20 hits much harder']);
-  if (pw.missile || (live && missileShot)) chips.push(['missile', '🎯', pw.missile, turns(pw.missile, 'shot', 'shots') + ' left', 'Guided missiles: 1 ball in 30 hunts down a block']);
+  if (pw.missile || (live && missileShot)) chips.push(['missile', '🎯', pw.missile, turns(pw.missile, 'shot', 'shots') + ' left', 'Guided missiles: 1 ball in 30 hunts down a block, up to 3 a shot']);
   if (pw.steer || (live && steerShot)) chips.push(['steer', '🕹', pw.steer || 0, turns(pw.steer, 'shot', 'shots') + ' left', 'Steering joystick: drag while the balls are coming out to steer the rest']);
   const cls = n === 0 ? 'empty' : armed ? 'armed' : mode === 'aim' ? 'ready' : '';
   const key = n + cls + JSON.stringify(chips);
