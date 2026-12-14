@@ -2336,6 +2336,20 @@ function drawPod(time, dt) {
   ctx.restore();
 }
 
+// shading laid over every ball: a highlight up and to the left and a darker rim. Drawn once and
+// see-through, so it suits any ball colour and costs one drawImage a ball
+const ballShade = (() => {
+  const n = 48, c = document.createElement('canvas'); c.width = c.height = n;
+  const g = c.getContext('2d'), h = n / 2;
+  let gr = g.createRadialGradient(h, h, h * 0.55, h, h, h);
+  gr.addColorStop(0, 'rgba(0,0,0,0)'); gr.addColorStop(1, 'rgba(0,0,0,0.42)');
+  g.fillStyle = gr; g.beginPath(); g.arc(h, h, h, 0, Math.PI * 2); g.fill();
+  gr = g.createRadialGradient(h * 0.7, h * 0.62, 0, h * 0.7, h * 0.62, h * 0.55);
+  gr.addColorStop(0, 'rgba(255,255,255,0.85)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = gr; g.beginPath(); g.arc(h, h, h, 0, Math.PI * 2); g.fill();
+  return c;
+})();
+
 // ---------- the launcher: a steampunk cannon ----------
 // The cannon rolls to where the balls will be fired from and swings its barrel to follow your aim.
 // Each shot kicks it back and puffs steam. A sign on a stake beside it shows how many balls you have
@@ -3967,14 +3981,16 @@ function draw(time) {
   }
   ctx.globalAlpha = 1;
 
-  // balls
+  // balls. A crowded stream keeps fewer trail dots (none past 500 balls), so the balls stay apart
+  // and there is less to draw
+  const nb = balls.length, keepTrail = nb <= 120 ? 12 : nb <= 300 ? 6 : nb <= 500 ? 2 : 0;
   for (const o of balls) {
     if (o.power > 1 && !o.rocket) {
       ctx.beginPath(); ctx.arc(o.x, o.y, R * 1.7, 0, Math.PI * 2);
       ctx.fillStyle = 'rgba(255,120,40,0.45)'; ctx.fill();
     }
     const col = o.color || '#fff';
-    if (o.trail) for (let i = 0; i < o.trail.length; i += 2) {
+    if (o.trail && keepTrail) for (let i = Math.max(0, o.trail.length - keepTrail); i < o.trail.length; i += 2) {
       const f = (i + 2) / (o.trail.length + 2);
       ctx.globalAlpha = 0.35 * f; ctx.fillStyle = col;
       ctx.beginPath(); ctx.arc(o.trail[i], o.trail[i + 1], R * (0.5 + 0.5 * f), 0, Math.PI * 2); ctx.fill();
@@ -3982,6 +3998,7 @@ function draw(time) {
     ctx.globalAlpha = 1;
     if (o.rocket || o.missile) { drawRocket(o, time); continue; }
     ctx.beginPath(); ctx.arc(o.x, o.y, R, 0, Math.PI * 2); ctx.fillStyle = col; ctx.fill();
+    ctx.drawImage(ballShade, o.x - R, o.y - R, R * 2, R * 2);
     if (o.lives > 0) drawLives(o);
   }
 
