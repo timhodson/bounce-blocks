@@ -46,7 +46,7 @@ function cmp(name, a, b) {
   cmp('plain: normal vs fast (draw stubbed)', base, await run({ fast: true }));
   cmp('plain: 60 vs 120fps (draw running)', await run({ stubDraw: false }), await run({ fps: 120, stubDraw: false }));
   cmp('plain: wait 0.5s vs 2s between shots', base, await run({ wait: 2 }));
-  for (const q of ['fever', 'beanstalk', 'moon']) {
+  for (const q of ['fever', 'beanstalk', 'moon', 'ice']) {
     const a = await run({ scene: q, shots: 12 });
     cmp(q + ': 60fps run twice', a, await run({ scene: q, shots: 12 }));
     cmp(q + ': 60fps vs 120fps', a, await run({ scene: q, shots: 12, fps: 120 }));

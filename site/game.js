@@ -56,7 +56,7 @@ const STAT_DEFS = [
   ['blocks', 'Blocks destroyed'], ['damage', 'Damage dealt'], ['bestShot', 'Most blocks in one shot'],
   ['clears', 'Board clears'], ['bombs', 'Bombs set off'], ['zaps', 'Lightning strikes'],
   ['portals', 'Portal trips'], ['robots', 'Robots built'], ['ufos', 'UFOs shot down'],
-  ['stolen', 'Balls stolen by UFOs'], ['chains', 'Chain reactions'], ['flamingos', 'Flamingos chased off'], ['eggs', 'Eggs cracked'], ['eaten', 'Balls eaten by flamingos'], ['rockets', 'Rocket balls fired'], ['missiles', 'Missiles fired'], ['beanstalks', 'Beanstalks grown'], ['leaves', 'Bean leaves cleared'], ['goldeggs', 'Golden eggs'], ['freezes', 'Freezes stored'], ['freezesUsed', 'Freezes used'], ['rescues', 'Last-row rescues'], ['moons', 'Doom Orbs destroyed'], ['printers', 'Printers jammed'], ['cats', 'Cats freed'], ['pats', 'Balls patted by cats'], ['caught', 'Balls caught by cats and penguins'], ['wool', 'Balls tangled in wool'], ['untangles', 'Wool piles untangled'], ['penguins', 'Penguin visits'], ['snowballs', 'Snowballs thrown'], ['bricks', 'Igloo bricks laid'], ['splashes', 'Snowsplashes'], ['time', 'Time played'],
+  ['stolen', 'Balls stolen by UFOs'], ['chains', 'Chain reactions'], ['flamingos', 'Flamingos chased off'], ['eggs', 'Eggs cracked'], ['eaten', 'Balls eaten by flamingos'], ['rockets', 'Rocket balls fired'], ['missiles', 'Missiles fired'], ['beanstalks', 'Beanstalks grown'], ['leaves', 'Bean leaves cleared'], ['goldeggs', 'Golden eggs'], ['freezes', 'Freezes stored'], ['freezesUsed', 'Freezes used'], ['rescues', 'Last-row rescues'], ['moons', 'Doom Orbs destroyed'], ['printers', 'Printers jammed'], ['icecubes', 'Ice cubes broken'], ['icebonus', 'Ice bonuses'], ['cats', 'Cats freed'], ['pats', 'Balls patted by cats'], ['caught', 'Balls caught by cats and penguins'], ['wool', 'Balls tangled in wool'], ['untangles', 'Wool piles untangled'], ['penguins', 'Penguin visits'], ['snowballs', 'Snowballs thrown'], ['bricks', 'Igloo bricks laid'], ['splashes', 'Snowsplashes'], ['time', 'Time played'],
 ];
 let shotBlocks = 0;
 // Saved games and stats live in localStorage, which anyone with the device can edit, so anything
@@ -415,6 +415,14 @@ const Sound = (() => {
     printerIn: () => (tone(160, 1.4, { f2: 420, type: 'sawtooth', vol: 0.05 }), noise(1.4, { f: 400, f2: 1200, q: 2, vol: 0.05 })),
     printPass: () => ready('printPass', 120) && (tone(190, 0.09, { type: 'square', vol: 0.03 }), tone(285, 0.07, { type: 'square', vol: 0.025, when: 0.08 })),
     printDone: () => notes([660, 880, 1320], 0.1, { type: 'triangle', vol: 0.1, dur: 0.16 }),
+    // ice: a frosty crackle coming in, glassy clinks, a scrape as cubes slide, a crunch when one breaks
+    iceIn: () => { crackle(1.1, { vol: 0.14, f: 6000, density: 70, hpf: 3500 }); notes([1568, 2093, 2637, 3136], 0.09, { type: 'triangle', vol: 0.05, dur: 0.35 }); },
+    iceHit: () => ready('iceHit', 45) && tone(2200 + Math.random() * 1400, 0.09, { type: 'triangle', vol: 0.045, attack: 0.002 }),
+    iceSlide: () => ready('iceSlide', 90) && noise(0.32, { f: 2600, f2: 1400, q: 3, vol: 0.07, attack: 0.02 }),
+    iceLand: () => ready('iceLand', 70) && (tone(1700 + Math.random() * 500, 0.07, { type: 'triangle', vol: 0.04, attack: 0.002 }), noise(0.06, { f: 3000, q: 2, vol: 0.08 })),
+    iceBreak: () => ready('iceBreak', 50) && (noise(0.14, { f: 5000, type: 'highpass', vol: 0.28, attack: 0.001 }), notes([3136, 2637, 2349], 0.035, { type: 'triangle', vol: 0.035, dur: 0.12 })),
+    iceMelt: () => { noise(1.3, { f: 1400, f2: 250, type: 'lowpass', vol: 0.22, attack: 0.05 }); tone(900, 1.1, { f2: 260, vol: 0.05 }); },
+    iceWin: () => notes([1047, 1319, 1568, 2093, 2637], 0.07, { type: 'triangle', vol: 0.09, dur: 0.3 }),
     jam: () => (crackle(0.9, { vol: 0.25, f: 900, density: 120, hpf: 300 }), tone(120, 0.9, { f2: 70, type: 'sawtooth', vol: 0.1, vib: 25 })),
   };
   // the UFO's beam hums while balls are flying
@@ -490,6 +498,7 @@ function load() {
 
 // ---------- geometry ----------
 function blockPoly(b) {
+  if (b.ice) return icePoly(b);
   const x0 = b.c + M, x1 = b.c + 1 - M, y0 = b.r + M, y1 = b.r + 1 - M;
   if (b.shape !== 'tri') return [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
   switch (b.o) {
@@ -537,8 +546,14 @@ function findHit(x, y, vy = 0) {
   let best = null;
   for (let r = r0 - 1; r <= r0 + 1; r++) for (let c = c0 - 1; c <= c0 + 1; c++) {
     const b = blockAt(c, r);
-    if (!b) continue;
+    if (!b || b.ice) continue;
     const h = collide(x, y, b.poly);
+    if (h && (!best || h.pen > best.pen)) { best = h; best.b = b; }
+  }
+  // ice cubes can be part-way between cells, so they are checked on their own
+  if (iceScene()) for (const b of S.blocks) {
+    if (!b.ice || Math.abs(b.c + 0.5 + (b.ice.dx || 0) - x) > 1.2 || Math.abs(b.r + 0.5 + (b.ice.dy || 0) - y) > 1.2) continue;
+    const h = collide(x, y, b.poly || (b.poly = icePoly(b)));
     if (h && (!best || h.pen > best.pen)) { best = h; best.b = b; }
   }
   const mn = moon();
@@ -593,8 +608,9 @@ function destroy(b) {
   if (b.leaf) { st('leaves'); burst(b.c + 0.5, b.r + 0.5, '#7be05a', 10); checkGoldenEgg(); }
   if (b.goo && S.chain && b.goo === S.chain.id) colonyLoss(b);
   if (S.blocks.length === 0 && mode === 'run' && !clearedThisTurn) boardCleared();
-  burst(b.c + 0.5, b.r + 0.5, b.bomb ? '#ffb347' : colorFor(b), b.bomb ? 26 : 12);
-  Sound.play(b.bomb ? 'bomb' : 'pop');
+  burst(b.c + 0.5, b.r + 0.5, b.bomb ? '#ffb347' : b.ice ? '#bfe9ff' : colorFor(b), b.bomb ? 26 : 12);
+  Sound.play(b.bomb ? 'bomb' : b.ice ? 'iceBreak' : 'pop');
+  if (b.ice) iceGone(b);
   maybeReveal(b);
   if (b.bomb) {
     // two-ring blast: the 8 neighbours take 3x the bomb's level, the ring beyond takes 1x
@@ -632,7 +648,7 @@ function colonyMembers() {
 function sporeBud(b) {
   b.spore = 'budded';
   const rows = {};
-  for (const o of S.blocks) if (o !== b && !o.goo && !o.spore && !o.leaf) (rows[o.r] ||= []).push(o);
+  for (const o of S.blocks) if (o !== b && !o.goo && !o.spore && !o.leaf && !o.ice) (rows[o.r] ||= []).push(o);
   const keys = Object.keys(rows).sort(() => Math.random() - 0.5), pick = [];
   for (const k of keys) rows[k].sort(() => Math.random() - 0.5);
   // one from each row in turn, so the colony spreads up and down the board
@@ -1172,7 +1188,7 @@ function missileBlast(o, b) {
 // ---------- scenes ----------
 // Every 50 levels, from level 50, a scene takes over for a few turns: one picked at random,
 // never the same one twice running.
-const SCENE_FROM = 50, SCENE_EVERY = 50, SCENES = ['fever', 'beanstalk', 'moon', 'printer'];
+const SCENE_FROM = 50, SCENE_EVERY = 50, SCENES = ['fever', 'beanstalk', 'moon', 'printer', 'ice'];
 function maybeStartScene() {
   if (S.fever || S.scene || S.level < SCENE_FROM || (S.level - SCENE_FROM) % SCENE_EVERY !== 0) return;
   const pool = SCENES.filter(k => k !== S.lastScene);
@@ -1180,7 +1196,7 @@ function maybeStartScene() {
 }
 function startScene(kind) {
   S.lastScene = kind;
-  if (kind === 'fever') startFever(); else if (kind === 'moon') startMoon(); else if (kind === 'printer') startPrinter(); else startBeanstalk();
+  if (kind === 'fever') startFever(); else if (kind === 'moon') startMoon(); else if (kind === 'printer') startPrinter(); else if (kind === 'ice') startIce(); else startBeanstalk();
 }
 
 // ---------- beanstalk scene ----------
@@ -2687,6 +2703,252 @@ function drawPrinter(time, live = mode === 'run', layer = 'both') {
   }
 }
 
+// ---------- ice scene ----------
+// Ice cubes arrive in the new rows for the first 6 turns. They have numbers like any other block.
+// While balls are flying they melt and get slippery: now and then a cube slides sideways into a free
+// space beside it, and if it slides over a gap it drops until it lands on something. Cubes that land
+// sit at an angle; on the bottom row, or on another cube there, they join the pile and no longer move
+// down with the rows. Blocks moving down onto the pile crush the cubes in their way. As cubes melt they shrink
+// and tip further, leaving gaps that balls can get into. Clear every cube once the last row of ice has
+// arrived, within 10 turns, for a bonus (+1 Freeze, +1 Double barrel). When the 10 turns are up,
+// whatever is left melts away and the bonus is lost. A Freeze holds the clock (and the melting) for a turn.
+const ICE_TURNS = 10, ICE_ROWS = 6, ICE_SLIDE = 0.4, ICE_MOVES = 3, ICE_SLIDE_T = 0.32;
+let iceMelts = [];   // cubes melting away when time runs out: animation only
+// drips are drawn every frame, so they use their own random numbers: the game's own stay the same at any frame rate
+let dripSeed = 1;
+const dripRand = () => (dripSeed = (dripSeed * 16807) % 2147483647) / 2147483647;
+function iceScene() { const sc = S.scene; return sc && sc.kind === 'ice' ? sc : null; }
+function startIce() {
+  S.scene = { kind: 'ice', turns: ICE_TURNS, rows: ICE_ROWS, made: 0 };
+  addIceRow();
+  rebuildMap();
+  Sound.play('iceIn');
+  banner = { t: 0, life: 3, title: 'BIG FREEZE!', sub: `Clear all the ice in ${ICE_TURNS} turns for a bonus`, hue: 195 };
+}
+// a few cubes in the free spaces of the top row; if it is full, plain blocks there turn to ice
+function addIceRow() {
+  const sc = iceScene(); if (!sc || sc.rows <= 0) return;
+  sc.rows--;
+  const hp = Math.max(1, Math.round(S.level * 0.7));
+  let n = 2 + rnd(2);
+  const free = [...Array(COLS).keys()].filter(c => !blockAt(c, 0) && !S.blocks.some(b => b.c === c && b.r === 0) && !S.items.some(it => it.c === c && it.r === 0)).sort(() => Math.random() - 0.5);
+  const cube = c => ({ id: S.nextId++, c, r: 0, hp, shape: 'sq', ice: { age: 0, cd: 0.4 + Math.random() * 1.5, moves: 0 } });
+  while (n > 0 && free.length) { S.blocks.push(cube(free.pop())); n--; sc.made++; }
+  if (n > 0) {
+    const plain = S.blocks.filter(b => b.r === 0 && !b.ice && !b.bomb && !b.robot && !b.cat && !b.penguin && !b.spore && !b.seed && !b.goo);
+    for (const b of plain.slice(0, n)) { delete b.o; b.shape = 'sq'; b.hp = hp; b.ice = cube(b.c).ice; sc.made++; }
+  }
+}
+// size and angle a cube is heading for: it shrinks as it melts, and cubes in the pile tip over
+function iceTarget(b) {
+  const k = b.ice, m = Math.min(1, (k.age || 0) / ICE_TURNS);
+  const hs = (0.5 - M) * (1 - 0.42 * m);
+  let a = k.settled ? (k.tilt || 0) : 0;
+  // never wider than its own cell
+  const fit = Math.min(1, 0.5 / (hs * Math.SQRT2)), amax = Math.asin(fit) - Math.PI / 4;
+  if (fit >= 1) a = Math.max(-Math.PI / 4, Math.min(Math.PI / 4, a)); else a = Math.max(-amax, Math.min(amax, a));
+  return [hs, a];
+}
+// where a cube is drawn and collides: centre, half-size, angle
+function iceGeom(b) {
+  const k = b.ice;
+  if (k.hs == null) [k.hs, k.a] = iceTarget(b);
+  const hs = k.hs, a = k.a || 0, ext = hs * (Math.abs(Math.cos(a)) + Math.abs(Math.sin(a)));
+  const room = Math.max(0, 0.5 - M * 0.5 - ext);
+  // piled cubes rest on whatever is below them, nudged to one side
+  const sit = k.settled ? room : 0, lean = k.settled ? (k.lean || 0) * room : 0;
+  return [b.c + 0.5 + (k.dx || 0) + lean, b.r + 0.5 + (k.dy || 0) + sit, hs, a];
+}
+function icePoly(b) {
+  const [cx, cy, hs, a] = iceGeom(b), c = Math.cos(a), s = Math.sin(a);
+  return [[-hs, -hs], [hs, -hs], [hs, hs], [-hs, hs]].map(([x, y]) => [cx + x * c - y * s, cy + x * s + y * c]);
+}
+function iceFree(c, r) {
+  return c >= 0 && c < COLS && r >= 0 && r < ROWS && !blockAt(c, r) && !S.items.some(it => it.c === c && it.r === r && !it.used);
+}
+function moveIce(b, c, r) {
+  if (cellMap.get(b.r * COLS + b.c) === b) cellMap.delete(b.r * COLS + b.c);
+  b.c = c; b.r = r; cellMap.set(r * COLS + c, b);
+}
+// in the pile: on the bottom row, or on top of another cube
+function settleIce(b) {
+  const k = b.ice, below = blockAt(b.c, b.r + 1);
+  const now = b.r >= ROWS - 1 || !!(below && (below.ice || k.fell));
+  if (now && !k.settled) { k.tilt = (chance(0.5) ? -1 : 1) * (0.2 + Math.random() * 0.5); k.lean = Math.random() * 2 - 1; }
+  k.settled = now;
+}
+function iceMoving() { return S.blocks.some(b => b.ice && (b.ice.dx || b.ice.dy)); }
+// fixed step, while balls are flying: cubes slide, drop and land
+function iceTick(dt) {
+  const sc = iceScene(); if (!sc) return;
+  const flying = queue > 0 || balls.length > 0;
+  for (const b of S.blocks) {
+    const k = b.ice; if (!k) continue;
+    if (k.dx) {   // sliding across
+      k.dx = Math.sign(k.dx) * Math.max(0, Math.abs(k.dx) - dt / ICE_SLIDE_T);
+      if (!k.dx && iceFree(b.c, b.r + 1)) {   // slid over a gap: it drops
+        moveIce(b, b.c, b.r + 1); k.dy = -1; k.vy = 0; k.fell = true;
+      } else if (!k.dx) { settleIce(b); Sound.play('iceLand'); }
+    } else if (k.dy) {   // dropping
+      k.vy = (k.vy || 0) + 22 * dt;
+      k.dy = Math.min(0, k.dy + k.vy * dt);
+      if (!k.dy && iceFree(b.c, b.r + 1)) { moveIce(b, b.c, b.r + 1); k.dy = -1; }   // nothing below yet: keep falling
+      else if (!k.dy) { k.vy = 0; settleIce(b); b.squash = 0.2; Sound.play('iceLand'); burst(b.c + 0.5, b.r + 0.95, '#cfefff', 5); }
+    } else if (k.fell && iceFree(b.c, b.r + 1)) {   // a cube that has fallen before falls again when what held it up is gone
+      moveIce(b, b.c, b.r + 1); k.dy = -1; k.vy = 0;
+    } else if (flying && k.moves < ICE_MOVES && (k.cd -= dt) <= 0) {
+      k.cd = 0.6 + Math.random() * 1.2;
+      const m = Math.min(1, (k.age || 0) / ICE_TURNS);
+      if (!chance(ICE_SLIDE + 0.5 * m)) continue;
+      const sides = [-1, 1].filter(d => iceFree(b.c + d, b.r));
+      if (!sides.length) continue;
+      const over = sides.filter(d => iceFree(b.c + d, b.r + 1));   // rather slide towards a gap
+      const pick = over.length ? over : sides, d = pick[rnd(pick.length)];
+      k.moves++; moveIce(b, b.c + d, b.r); k.dx = -d;
+      Sound.play('iceSlide');
+      for (let i = 0; i < 3; i++) parts.push({ x: b.c + 0.5 - d * 0.9, y: b.r + 0.9, vx: d * (0.5 + Math.random()), vy: -0.4 - Math.random() * 0.6, t: 0.35, color: '#bfe9ff' });
+    }
+    easeIce(b, dt);
+    b.poly = icePoly(b);
+  }
+}
+// a cube eases to its size and angle: in the fixed step while balls fly (its shape is part of the
+// physics), every frame otherwise
+function easeIce(b, dt) {
+  const k = b.ice, [hs, a] = iceTarget(b);
+  if (k.hs == null) { k.hs = hs; k.a = a; }
+  const ease = Math.min(1, dt * 4);
+  const nh = Math.abs(hs - k.hs) < 0.002 ? hs : k.hs + (hs - k.hs) * ease, na = Math.abs(a - (k.a || 0)) < 0.002 ? a : (k.a || 0) + (a - (k.a || 0)) * ease;
+  if (nh !== k.hs || na !== k.a) { k.hs = nh; k.a = na; b.poly = icePoly(b); }
+}
+// the moment a shot is fired every cube takes its final shape, so a shot plays the same however soon it's fired
+function snapIce() { for (const b of S.blocks) if (b.ice) { [b.ice.hs, b.ice.a] = iceTarget(b); b.poly = icePoly(b); } }
+// every frame: cubes drip as they melt
+function updateIce(dt) {
+  if (!S.blocks) return;
+  for (const b of S.blocks) {
+    const k = b.ice; if (!k) continue;
+    if (mode !== 'run') easeIce(b, dt);
+    const m = Math.min(1, (k.age || 0) / ICE_TURNS);
+    if (mode !== 'over' && dripRand() < dt * (0.15 + 0.8 * m)) {
+      const [cx, cy, h2] = iceGeom(b);
+      parts.push({ x: cx + (dripRand() - 0.5) * h2, y: cy + h2, vx: 0, vy: 0.3, t: 0.45, color: 'rgba(140,210,255,0.8)' });
+    }
+  }
+  iceMelts = iceMelts.filter(p => (p.t += dt) < 1.4);
+}
+// a ball hits a cube: a glassy clink
+function iceHitSound() { Sound.play('iceHit'); }
+// a cube is broken
+function iceGone(b) {
+  st('icecubes');
+  burst(b.c + 0.5, b.r + 0.5, '#ffffff', 8);
+  checkIceBonus();
+}
+function checkIceBonus() {
+  const sc = iceScene();
+  if (!sc || sc.rows > 0 || S.blocks.some(b => b.ice)) return;
+  S.scene = null; st('icebonus');
+  const fz = (S.freezes || 0) < FREEZE_MAX;
+  if (fz) { S.freezes = (S.freezes || 0) + 1; st('freezes'); } else S.balls += 5;
+  S.barrels = (S.barrels || 0) + 1;
+  Sound.play('iceWin');
+  flashes.push({ c: 0, r: 0, w: W, h: ROWS, color: '190,235,255', t: 0.35 });
+  for (let i = 0; i < 5; i++) burst(0.5 + Math.random() * 6, 1 + Math.random() * 8, ['#ffffff', '#bfe9ff', '#7fd8ff'][i % 3], 16);
+  banner = { t: 0, life: 3, title: 'ICE CLEARED!', sub: (fz ? '+1 Freeze {snow}' : '+5 balls') + ' · +1 Double barrel {dbl}', clear: true };
+  updateHud();
+}
+// The rows move down. Cubes in the pile stay put (the lowest first, so a stack holds); anything else
+// moves down. A block that moves onto a cube in the pile crushes it.
+function shiftBlocks() {
+  if (!S.blocks.some(b => b.ice)) { for (const b of S.blocks) b.r++; return; }
+  const taken = new Map(), crushed = [];
+  for (const b of [...S.blocks].sort((x, y) => y.r - x.r)) {
+    if (b.ice) {
+      const under = taken.get((b.r + 1) * COLS + b.c);
+      if (!(b.r + 1 >= ROWS || (under && under.ice && under.r === b.r + 1 && under.ice.stay))) b.r++;
+      else b.ice.stay = true;
+    } else b.r++;
+    const key = b.r * COLS + b.c, there = taken.get(key);
+    if (there && there.ice) crushed.push(there);
+    taken.set(key, b);
+  }
+  for (const b of S.blocks) if (b.ice) delete b.ice.stay;
+  for (const b of crushed) {
+    S.blocks.splice(S.blocks.indexOf(b), 1);
+    st('icecubes'); burst(b.c + 0.5, b.r + 0.6, '#cfefff', 14); burst(b.c + 0.5, b.r + 0.6, '#ffffff', 6);
+  }
+  if (crushed.length) Sound.play('iceBreak');
+}
+// end of each turn
+function iceTurn() {
+  const sc = iceScene(); if (!sc) return;
+  rebuildMap();
+  // an item that moved down into a cube in the pile is pushed out: a +1 ball is collected
+  S.items = S.items.filter(it => {
+    const b = blockAt(it.c, it.r); if (!b || !b.ice) return true;
+    if (it.kind === 'plus') S.balls++;
+    return false;
+  });
+  prunePortals();
+  for (const b of S.blocks) {
+    const k = b.ice; if (!k) continue;
+    k.dx = 0; k.dy = 0; k.vy = 0; k.moves = 0; k.cd = 0.3 + Math.random() * 1.5;
+    if (!freezeNext) k.age = (k.age || 0) + 1;
+    settleIce(b);
+  }
+  if (!freezeNext) { sc.turns--; addIceRow(); }
+  if (sc.turns <= 0) meltIce();
+  else checkIceBonus();
+}
+// time's up: what's left melts away
+function meltIce() {
+  const left = S.blocks.filter(b => b.ice);
+  for (const b of left) {
+    const [cx, cy, hs, a] = iceGeom(b);
+    iceMelts.push({ x: cx, y: cy, hs, a, t: 0, hp: b.hp });
+    for (let i = 0; i < 6; i++) parts.push({ x: cx + (Math.random() - 0.5) * hs * 2, y: cy + hs * 0.5, vx: (Math.random() - 0.5) * 0.6, vy: Math.random() * 0.5, t: 0.8, color: 'rgba(140,210,255,0.85)' });
+  }
+  S.blocks = S.blocks.filter(b => !b.ice);
+  S.scene = null;
+  Sound.play('iceMelt');
+  banner = { t: 0, life: 2.8, title: 'THE ICE MELTED', sub: left.length ? `${left.length} cube${left.length === 1 ? '' : 's'} left · bonus lost` : 'Bonus lost', hue: 200 };
+}
+function drawIce(b, time) {
+  const k = b.ice, [cx, cy, hs, a] = iceGeom(b), m = Math.min(1, (k.age || 0) / ICE_TURNS);
+  const sq = b.squash > 0 ? Math.sin(b.squash / 0.2 * Math.PI) * 0.1 : 0;
+  ctx.save(); ctx.translate(cx, cy + hs * sq); ctx.rotate(a); ctx.scale(1 + sq * 0.5, 1 - sq);
+  const fl = b.flash > 0, rr = 0.07 + 0.1 * m;
+  const g = ctx.createLinearGradient(-hs, -hs, hs, hs);
+  g.addColorStop(0, fl ? 'rgba(255,255,255,0.98)' : 'rgba(228,248,255,0.92)');
+  g.addColorStop(0.45, fl ? 'rgba(220,245,255,0.9)' : 'rgba(150,212,245,0.75)');
+  g.addColorStop(1, 'rgba(62,140,205,0.85)');
+  ctx.save(); ctx.shadowColor = 'rgba(140,220,255,0.7)'; ctx.shadowBlur = 0.12 * scale * dpr;
+  roundRect(-hs, -hs, hs * 2, hs * 2, rr); ctx.fillStyle = g; ctx.fill(); ctx.restore();
+  roundRect(-hs, -hs, hs * 2, hs * 2, rr); ctx.lineWidth = 0.035; ctx.strokeStyle = 'rgba(235,252,255,0.9)'; ctx.stroke();
+  // frosted core, a few trapped bubbles and a shine on the top corner
+  ctx.fillStyle = 'rgba(255,255,255,0.2)'; roundRect(-hs * 0.58, -hs * 0.58, hs * 1.16, hs * 1.16, rr * 0.6); ctx.fill();
+  ctx.fillStyle = 'rgba(255,255,255,0.55)';
+  for (let i = 0; i < 3; i++) { const u = ((b.id * 37 + i * 53) % 100) / 100, v = ((b.id * 61 + i * 29) % 100) / 100; ctx.beginPath(); ctx.arc((u - 0.5) * hs * 1.3, (v - 0.5) * hs * 1.3, 0.018 + i * 0.008, 0, Math.PI * 2); ctx.fill(); }
+  ctx.strokeStyle = 'rgba(255,255,255,0.85)'; ctx.lineWidth = 0.035; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(-hs * 0.72, -hs * 0.3); ctx.lineTo(-hs * 0.3, -hs * 0.72); ctx.stroke();
+  // meltwater pooling along the bottom edge
+  if (m > 0) { ctx.fillStyle = `rgba(120,200,255,${0.25 + 0.3 * m})`; ctx.fillRect(-hs + rr * 0.5, hs - 0.05 - 0.06 * m, hs * 2 - rr, 0.05 + 0.06 * m); }
+  ctx.restore();
+  const s = String(b.hp), sz = (s.length > 3 ? 0.22 : 0.3) * Math.min(1, hs / 0.4 + 0.1);
+  text(s, cx + 0.015, cy + 0.025, sz, NUM, 'rgba(10,40,80,0.55)');
+  text(s, cx, cy, sz, NUM, '#fff');
+}
+// cubes collapsing into puddles when time runs out
+function drawIceMelts() {
+  for (const p of iceMelts) {
+    const f = Math.min(1, p.t / 1.2), h = p.hs * (1 - f), w = p.hs * (1 + f * 0.6);
+    ctx.save(); ctx.globalAlpha = 1 - f * 0.9; ctx.translate(p.x, p.y + p.hs - h); ctx.rotate(p.a * (1 - f));
+    ctx.fillStyle = 'rgba(160,220,255,0.75)'; roundRect(-w, -h, w * 2, h * 2 + 0.02, Math.min(h, 0.12)); ctx.fill();
+    ctx.restore();
+  }
+}
+
 // ---------- the cat ----------
 // A rare cat block. Break it and a cat drops out, twists upright in mid-air and lands on its feet.
 // For a few turns it prowls the floor and plays with the balls coming back down: some it pats back
@@ -3249,6 +3511,7 @@ function fire(dx, dy) {
   if (freezeSpent) { S.freezes--; freezeNext = true; st('freezesUsed'); }
   freezeArmed = false;
   mode = 'run'; speedMult = 1;
+  snapIce();
   rebuildMap();
   updateHud();
 }
@@ -3270,7 +3533,7 @@ function endTurn() {
     // free turn: nothing moves, nothing new arrives
   } else {
     S.level++;
-    for (const b of S.blocks) b.r++;
+    shiftBlocks();
     for (const it of S.items) it.r++;
     // items that reach the floor: +1 balls are collected, the rest vanish
     S.items = S.items.filter(it => {
@@ -3293,6 +3556,7 @@ function endTurn() {
   beanTurn();
   moonTurn();
   printerTurn();
+  iceTurn();
   feverTurn();
   resolveChainFx();
   if (S.chain && !colonyMembers().length) S.chain = null;
@@ -3354,10 +3618,11 @@ function tick(dt) {
   updateChainFx(dt);
   updateGoo(dt);
   printerTick(dt);
+  iceTick(dt);
   // robots get at least 3 hops each turn, even if the balls are already back
   // after a board clear, let the celebration play out (fireworks done, banner fading) before the next row arrives
   const celebrating = rockets.length > 0 || !!moonBoom || !!printerBoom || (banner && banner.clear && banner.t < banner.life - 0.6);
-  if (queue === 0 && balls.length === 0 && chainFx.length === 0 && !gooPulses.length && !goldEgg && !beans.length && !celebrating && !(pengBusy() && idleT < 1.5) && !(S.robots || []).some(rb => rb.hop || (rb.left > 0 && (rb.hops || 0) < 3))) endTurn();
+  if (queue === 0 && balls.length === 0 && chainFx.length === 0 && !gooPulses.length && !goldEgg && !beans.length && !celebrating && !iceMoving() && !(pengBusy() && idleT < 1.5) && !(S.robots || []).some(rb => rb.hop || (rb.left > 0 && (rb.hops || 0) < 3))) endTurn();
 }
 
 function stepBall(o, h) {
@@ -3384,8 +3649,8 @@ function stepBall(o, h) {
       if (!hit.b) { Sound.play('hit', 0.9); continue; }   // a fever ledge: just bounce
       if (o.missile) { missileBlast(o, hit.b); return; }
       if (o.rocket) burst(o.x, o.y, '#ffb347', 5);
-      o.color = hit.b.bomb ? '#ffb347' : hit.b.leaf ? '#9cf07a' : (([h, , l]) => `hsl(${h},90%,${Math.min(78, l + 22)}%)`)(blockTone(hit.b));
-      if (o.rocket) Sound.play('rocketHit'); else Sound.play('hit', 1 - Math.min(1, hit.b.hp / Math.max(2, S.level * 2)));
+      o.color = hit.b.bomb ? '#ffb347' : hit.b.leaf ? '#9cf07a' : hit.b.ice ? '#bfe9ff' : (([h, , l]) => `hsl(${h},90%,${Math.min(78, l + 22)}%)`)(blockTone(hit.b));
+      if (o.rocket) Sound.play('rocketHit'); else if (hit.b.ice) Sound.play('iceHit'); else Sound.play('hit', 1 - Math.min(1, hit.b.hp / Math.max(2, S.level * 2)));
       damage(hit.b, o.power);
     }
   }
@@ -3460,7 +3725,7 @@ fillIcons();   // the icons in index.html (pause, undo, help text…)
   if (document.getElementById('status')) return;
   const old = document.getElementById('dblBtn'); if (old) old.remove();   // button from older pages
   const st = document.createElement('style');
-  st.textContent = "  #status { width:100%; max-width:var(--w,480px); display:flex; align-items:center; gap:6px; padding:0 12px 6px; min-height:34px; overflow:hidden; }\n  #chips { display:flex; gap:6px; flex:1 1 auto; min-width:0; overflow-x:auto; scrollbar-width:none; -webkit-overflow-scrolling:touch; }\n  #chips::-webkit-scrollbar { display:none; }\n  #chips.more { -webkit-mask-image:linear-gradient(to right, #000 calc(100% - 28px), transparent); mask-image:linear-gradient(to right, #000 calc(100% - 28px), transparent); }\n  #status.compact .chip { padding:3px 6px 3px 5px; gap:3px; }\n  #status.compact .chip small { display:none; }\n  #chips .chip { cursor:pointer; }\n  #chipTip { position:fixed; z-index:5; left:0; right:0; margin:0 auto; width:fit-content; max-width:min(92vw, 420px); padding:8px 12px; border-radius:12px;\n    background:#1d1636; border:1px solid #3a2f5c; color:var(--text); font-size:14px; line-height:1.3; text-align:center; pointer-events:none;\n    opacity:0; transition:opacity .15s; box-shadow:0 6px 20px rgba(0,0,0,.5); }\n  #chipTip.show { opacity:1; }\n  .chip { display:flex; align-items:center; gap:5px; padding:3px 9px 3px 6px; border-radius:10px; font-size:12px; line-height:1;\n    background:#1d1636; border:1px solid #3a2f5c; color:var(--muted); white-space:nowrap; flex:0 0 auto; }\n  .chip b { font-family:'Russo One', sans-serif; font-weight:400; font-size:14px; color:var(--text); }\n  .chip small { font-size:10px; text-transform:uppercase; letter-spacing:.04em; }\n  .chip .ci { font-size:15px; }\n  #dblBtn { font-weight:400; }\n  #dblBtn.empty { opacity:.4; }\n  #dblBtn.ready { border-color:#ffd54a; color:#ffd54a; box-shadow:0 0 0 1px rgba(255,213,74,.25); }\n  #dblBtn.armed { background:#ffd54a; border-color:#ffd54a; color:#1a1300; }\n  #dblBtn.armed b { color:#1a1300; }\n  #frzBtn { font-weight:400; flex:0 0 auto; }\n  #frzBtn.off { display:none; }\n  #frzBtn.ready { border-color:#9ad7ff; color:#bfe6ff; }\n  #frzBtn.danger { animation:frzPulse 1s ease-in-out infinite; }\n  @keyframes frzPulse { 50% { box-shadow:0 0 0 3px rgba(154,215,255,.55); } }\n  #frzBtn.armed { background:#9ad7ff; border-color:#9ad7ff; color:#0d2236; animation:none; }\n  #frzBtn.armed b { color:#0d2236; }\n  .chip.ufo { border-color:#7fdc5c; color:#9dff7a; }\n  .chip.fever { border-color:#ff7eb6; color:#ff9fc9; }\n  .chip.chain { border-color:#8fe03a; color:#c4ff8a; }\n  .chip.cat { border-color:#ffc078; color:#ffd3a3; }\n  .chip.peng { border-color:#8fd3ff; color:#bfe6ff; }\n  .chip.bean { border-color:#5fcf4f; color:#9cf07a; }\n  .chip.moon { border-color:#ff5a4a; color:#ff9a8a; }\n  .chip.printer { border-color:#3dff9a; color:#9dffc8; }\n  .chip.rocket { border-color:#ff7a3d; color:#ffab7a; }\n  .chip.missile { border-color:#ff5a6e; color:#ff9aa6; }\n  .chip.steer { border-color:#5ff0e0; color:#9ff7ee; }\n";
+  st.textContent = "  #status { width:100%; max-width:var(--w,480px); display:flex; align-items:center; gap:6px; padding:0 12px 6px; min-height:34px; overflow:hidden; }\n  #chips { display:flex; gap:6px; flex:1 1 auto; min-width:0; overflow-x:auto; scrollbar-width:none; -webkit-overflow-scrolling:touch; }\n  #chips::-webkit-scrollbar { display:none; }\n  #chips.more { -webkit-mask-image:linear-gradient(to right, #000 calc(100% - 28px), transparent); mask-image:linear-gradient(to right, #000 calc(100% - 28px), transparent); }\n  #status.compact .chip { padding:3px 6px 3px 5px; gap:3px; }\n  #status.compact .chip small { display:none; }\n  #chips .chip { cursor:pointer; }\n  #chipTip { position:fixed; z-index:5; left:0; right:0; margin:0 auto; width:fit-content; max-width:min(92vw, 420px); padding:8px 12px; border-radius:12px;\n    background:#1d1636; border:1px solid #3a2f5c; color:var(--text); font-size:14px; line-height:1.3; text-align:center; pointer-events:none;\n    opacity:0; transition:opacity .15s; box-shadow:0 6px 20px rgba(0,0,0,.5); }\n  #chipTip.show { opacity:1; }\n  .chip { display:flex; align-items:center; gap:5px; padding:3px 9px 3px 6px; border-radius:10px; font-size:12px; line-height:1;\n    background:#1d1636; border:1px solid #3a2f5c; color:var(--muted); white-space:nowrap; flex:0 0 auto; }\n  .chip b { font-family:'Russo One', sans-serif; font-weight:400; font-size:14px; color:var(--text); }\n  .chip small { font-size:10px; text-transform:uppercase; letter-spacing:.04em; }\n  .chip .ci { font-size:15px; }\n  #dblBtn { font-weight:400; }\n  #dblBtn.empty { opacity:.4; }\n  #dblBtn.ready { border-color:#ffd54a; color:#ffd54a; box-shadow:0 0 0 1px rgba(255,213,74,.25); }\n  #dblBtn.armed { background:#ffd54a; border-color:#ffd54a; color:#1a1300; }\n  #dblBtn.armed b { color:#1a1300; }\n  #frzBtn { font-weight:400; flex:0 0 auto; }\n  #frzBtn.off { display:none; }\n  #frzBtn.ready { border-color:#9ad7ff; color:#bfe6ff; }\n  #frzBtn.danger { animation:frzPulse 1s ease-in-out infinite; }\n  @keyframes frzPulse { 50% { box-shadow:0 0 0 3px rgba(154,215,255,.55); } }\n  #frzBtn.armed { background:#9ad7ff; border-color:#9ad7ff; color:#0d2236; animation:none; }\n  #frzBtn.armed b { color:#0d2236; }\n  .chip.ufo { border-color:#7fdc5c; color:#9dff7a; }\n  .chip.fever { border-color:#ff7eb6; color:#ff9fc9; }\n  .chip.chain { border-color:#8fe03a; color:#c4ff8a; }\n  .chip.cat { border-color:#ffc078; color:#ffd3a3; }\n  .chip.peng { border-color:#8fd3ff; color:#bfe6ff; }\n  .chip.bean { border-color:#5fcf4f; color:#9cf07a; }\n  .chip.moon { border-color:#ff5a4a; color:#ff9a8a; }\n  .chip.printer { border-color:#3dff9a; color:#9dffc8; }\n  .chip.ice { border-color:#9ad7ff; color:#cfefff; }\n  .chip.rocket { border-color:#ff7a3d; color:#ffab7a; }\n  .chip.missile { border-color:#ff5a6e; color:#ff9aa6; }\n  .chip.steer { border-color:#5ff0e0; color:#9ff7ee; }\n";
   document.head.appendChild(st);
   document.getElementById('hud').insertAdjacentHTML('afterend', '<div id="status">\n    <button id="dblBtn" class="chip" aria-label="Double barrel: tap to arm"><span class="ci">' + iconSVG('dbl') + '</span><span><b id="dblN">0</b> <small>Double barrel</small></span></button>\n    <button id="frzBtn" class="chip" aria-label="Freeze: tap to use on this shot"><span class="ci">' + iconSVG('snow') + '</span><span><b id="frzN">0</b> <small>Freeze</small></span></button>\n    <span id="chips"></span>\n  </div>');
   document.body.insertAdjacentHTML('beforeend', '<div id="chipTip" role="status" aria-live="polite"></div>');
@@ -3517,6 +3782,7 @@ function drawBlockBody(b, p) {
 }
 
 function drawBlock(b, time) {
+  if (b.ice) { drawIce(b, time); return; }
   const p = b.poly || blockPoly(b);
   ctx.beginPath(); ctx.moveTo(p[0][0], p[0][1]); for (let i = 1; i < p.length; i++) ctx.lineTo(p[i][0], p[i][1]); ctx.closePath();
   const sq = b.squash > 0 ? Math.sin(b.squash / 0.25 * Math.PI) * 0.12 : 0;
@@ -3568,7 +3834,7 @@ function draw(time) {
 
   // danger row
   ctx.fillStyle = 'rgba(255,60,90,0.07)'; ctx.fillRect(0, ROWS - 1, W, 1);
-  if (S.blocks.some(b => b.r === ROWS - 1) || (printer() && printer().done && printer().r0 + 1 === ROWS - 1)) {
+  if (S.blocks.some(b => b.r === ROWS - 1 && !b.ice) || (printer() && printer().done && printer().r0 + 1 === ROWS - 1)) {
     ctx.fillStyle = `rgba(255,60,90,${0.12 + 0.08 * Math.sin(time / 150)})`; ctx.fillRect(0, ROWS - 1, W, 1);
   }
 
@@ -3586,6 +3852,7 @@ function draw(time) {
   // blocks
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   for (const b of S.blocks) drawBlock(b, time);
+  drawIceMelts();
 
   // items
   for (const it of S.items) drawItem(it, time);
@@ -4273,7 +4540,7 @@ $('frzBtn').onclick = toggleFreeze;
 function soundLabel() { $('soundBtn').innerHTML = Sound.on ? iconSVG('soundOn') + ' Sound: on' : iconSVG('soundOff') + ' Sound: off'; }
 $('soundBtn').onclick = () => { Sound.toggle(); soundLabel(); };
 soundLabel();
-function resetRun() { gooPulses = []; gooSplats = []; moonEntry = null; moonBoom = null; printerEntry = null; printerBoom = null; printerLeave = null; beans = []; goldEgg = null; wither = null; folding = []; chainFx = []; floats = []; winks = []; abducted = []; rockets = []; balls = []; queue = 0; steering = false; steerShot = false; beams = []; parts = []; flashes = []; aim = null; banner = null; armed = false; }
+function resetRun() { iceMelts = []; gooPulses = []; gooSplats = []; moonEntry = null; moonBoom = null; printerEntry = null; printerBoom = null; printerLeave = null; beans = []; goldEgg = null; wither = null; folding = []; chainFx = []; floats = []; winks = []; abducted = []; rockets = []; balls = []; queue = 0; steering = false; steerShot = false; beams = []; parts = []; flashes = []; aim = null; banner = null; armed = false; }
 
 document.addEventListener('visibilitychange', () => { if (document.hidden && mode === 'run') { /* simulation simply pauses */ } });
 // iOS reports the new size late after a rotation, so measure again a moment later too
@@ -4299,6 +4566,7 @@ function updateStatus() {
   if (S.chain) { const c = colonyMembers().length; chips.push(['chain', 'spore', c, turns(c, 'block left', 'blocks left'), 'Spore colony: wipe out every linked block for a chain reaction']); }
   if (S.cat && !S.cat.leave) chips.push(['cat', 'cat', S.cat.turns, turns(S.cat.turns, 'turn', 'turns'), 'Cat: hit its pile of wool on the way down for a Double barrel']);
   if (S.peng && !S.peng.leave) chips.push(['peng', 'penguin', S.peng.turns, turns(S.peng.turns, 'turn', 'turns'), 'Penguins: hit the finished igloo three times for a Double barrel']);
+  if (iceScene()) { const sc = iceScene(), n = S.blocks.filter(b => b.ice).length; chips.push(['ice', 'ice', sc.turns, turns(sc.turns, 'turn', 'turns'), `Ice: ${n} ${turns(n, 'cube', 'cubes')} left${sc.rows ? ', more on the way' : ''}. Clear them all within ${sc.turns} ${turns(sc.turns, 'turn', 'turns')} for +1 Freeze and +1 Double barrel`]); }
   if (S.scene && S.scene.kind === 'beanstalk') { const g = S.scene.phase === 'grown'; chips.push(['bean', 'bean', g ? S.scene.turns : '?', g ? turns(S.scene.turns, 'turn', 'turns') : 'find the bean', g ? 'Beanstalk: clear its leaves for a golden egg' : 'Beanstalk: a block hides a magic bean. Break it to grow the stalk']); }
   const pw = S.power || {}, live = mode === 'run';
   if (pw.rocket || (live && rocketShot)) chips.push(['rocket', 'rocket', pw.rocket, turns(pw.rocket, 'shot', 'shots') + ' left', 'Rocket balls: 1 ball in 20 hits much harder']);
@@ -4307,7 +4575,7 @@ function updateStatus() {
   const cls = n === 0 ? 'empty' : armed ? 'armed' : mode === 'aim' ? 'ready' : '';
   // freeze button: only while one is stored; it pulses when the bottom row is in danger
   const fz = S.freezes || 0, m = moon();
-  const danger = mode === 'aim' && (S.blocks.some(b => b.r >= ROWS - 1) || (m && m.r0 + 3 >= ROWS) || (printer() && printer().done && printer().r0 + 2 >= ROWS));
+  const danger = mode === 'aim' && (S.blocks.some(b => b.r >= ROWS - 1 && !b.ice) || (m && m.r0 + 3 >= ROWS) || (printer() && printer().done && printer().r0 + 2 >= ROWS));
   const fcls = fz === 0 ? 'off' : freezeArmed ? 'armed' : mode === 'aim' ? 'ready' + (danger ? ' danger' : '') : '';
   const key = n + cls + fz + fcls + JSON.stringify(chips);
   if (key === statusShown) return;
@@ -4385,6 +4653,8 @@ const HELP_ICONS = {
   zap: { ...helpItem('zapH'), tick: (w, t) => { w.items[0].kind = ['zapH', 'zapV', 'zapX'][Math.floor(t / 1500) % 3]; } },
   robot: helpBlock({ robot: 20 }), cat: helpBlock({ cat: true }), penguin: helpBlock({ penguin: true }), bomb: helpBlock({ bomb: 20, bv: 2 }), bean: helpBlock({ seed: true }),
   chain: helpBlock({ spore: true }),
+  // an ice cube in the pile, tipping back and forth as it melts
+  ice: { ...helpBlock({ ice: { age: 3, settled: true, tilt: 0.4, lean: 0 } }), tick: (w, t) => { const k = w.blocks[0].ice; k.age = 2 + 3 * (0.5 + 0.5 * Math.sin(t / 900)); k.tilt = 0.5 * Math.sin(t / 1300); k.hs = null; delete w.blocks[0].poly; } },
   orb: { view: 3.2, setup: () => ({ scene: { kind: 'moon', c0: 0.1 - MOON_IN, r0: 0.1, side: 1, slot: -Math.PI / 2, seed: 4242 } }) },
   ufo: { view: 1.6, setup: () => ({ ufo: { x: 0.8, y: 0.55, turns: 0, t: 0 } }) },
   // the printer prints a few passes, then starts again
@@ -4480,6 +4750,7 @@ function frame(t) {
     updateBean(dt);
     updateMoon(dt);
     updatePrinter(dt);
+    updateIce(dt);
     for (const it of S.items) if (it.born != null && it.born < 1) it.born = Math.min(1, it.born + dt * 3);
     winks = winks.filter(w => {
       const before = w.t; w.t -= dt;
@@ -4497,12 +4768,12 @@ function frame(t) {
 }
 
 if (!load()) newGame();
-// testing: add ?moon, ?beanstalk, ?fever or ?printer to the address to start that scene straight away,
+// testing: add ?moon, ?beanstalk, ?fever, ?printer or ?ice to the address to start that scene straight away,
 // or ?spore, ?penguins or ?cat for those. Only these fixed names are recognised; nothing from the address is shown.
 {
   const want = k => new RegExp('[?&]' + k + '(?:[=&]|$)').test(location.search);
   if (mode === 'aim') {
-    for (const k of ['moon', 'beanstalk', 'fever', 'printer']) if (want(k) && !S.scene && !S.fever) { rebuildMap(); startScene(k); save(); }
+    for (const k of ['moon', 'beanstalk', 'fever', 'printer', 'ice']) if (want(k) && !S.scene && !S.fever) { rebuildMap(); startScene(k); save(); }
     if (want('spore') && S.blocks.length && !S.blocks.some(b => b.spore) && !S.chain) { const b = S.blocks[0]; delete b.bomb; delete b.bv; delete b.robot; delete b.cat; delete b.penguin; delete b.seed; b.shape = 'sq'; delete b.o; delete b.poly; b.spore = true; save(); }
     if (want('penguins') && !S.peng && !S.cat) { spawnPenguins({ c: 3, r: 2 }); save(); }
     if (want('cat') && !S.cat && !S.peng) { spawnCat({ c: 3, r: 2 }); save(); }
@@ -4536,13 +4807,15 @@ const TIPS = [
   { id: 'orb', help: 'orb', text: 'Doom Orb! Hit its glowing slot. Every ball that goes in fills its belt with fire; fill it to blow the orb up.',
     when: () => { const m = moon(); if (!m || m.dying) return null; const [cx, cy] = moonCentre(m); return atBoard(cx + Math.cos(m.slot) * MOON_R, cy + Math.sin(m.slot) * MOON_R); } },
   { id: 'freezeDanger', help: 'freeze', text: 'Blocks are about to reach the bottom. Now is a good time to tap {snow} Freeze.',
-    when: () => S.freezes > 0 && S.blocks.some(b => b.r >= ROWS - 1) && atEl($('frzBtn')) },
+    when: () => S.freezes > 0 && S.blocks.some(b => b.r >= ROWS - 1 && !b.ice) && atEl($('frzBtn')) },
   { id: 'danger', basic: true, help: 'basics', text: 'If a block reaches the bottom, the game ends.',
-    when: () => atBlock(b => b.r >= ROWS - 2) },
+    when: () => atBlock(b => b.r >= ROWS - 2 && !b.ice) },
   { id: 'ufo', help: 'ufo', text: 'A UFO beams up your balls. Set off a bomb near it to shoot it down and get them back.', when: () => S.ufo && !S.ufo.leaving && atChip('ufo') },
   { id: 'fever', help: 'flamingo', text: 'Flamingos eat balls that hit their heads. Hit their bodies to chase them off.', when: () => S.fever && atChip('fever') },
   { id: 'printer', help: 'printer', text: '3D printer! Each pass of the head makes its block bigger. Hit it down to 0 before the print is done.',
     when: () => printing() && !printerEntry && atBoard((PR_C0 + PR_C1) / 2, printTop(printing())) },
+  { id: 'ice', help: 'ice', text: 'Ice cubes slide about as they melt and pile up at the bottom. Clear them all before the time runs out for a bonus.',
+    when: () => iceScene() && atBlock(b => b.ice) },
   { id: 'bean', help: 'bean', text: 'A block hides a magic bean. Break it to grow a beanstalk, then clear its leaves for a golden egg.', when: () => S.scene && S.scene.kind === 'beanstalk' && atChip('bean') },
   { id: 'colony', help: 'chain', text: 'Spore colony: hit any linked block and goo hits all of them. Wipe them all out for a chain reaction.',
     when: () => S.chain && (() => { const b = colonyMembers()[0]; return b ? atBoard(b.c + 0.5, b.r + 0.5) : null; })() },
