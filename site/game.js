@@ -771,8 +771,8 @@ function triggerItem(it, ball) {
     case 'zapH': case 'zapV': case 'zapX': {
       it.used = true;
       const hits = [];
-      if (it.kind !== 'zapV') { beams.push({ h: true, r: it.r, t: 0.3, life: 0.3 }); for (const b of S.blocks) if (b.r === it.r) hits.push(b); }
-      if (it.kind !== 'zapH') { beams.push({ h: false, c: it.c, t: 0.3, life: 0.3 }); for (const b of S.blocks) if (b.c === it.c && !hits.includes(b)) hits.push(b); }
+      if (it.kind !== 'zapV') { strike(true, it.r); for (const b of S.blocks) if (b.r === it.r) hits.push(b); }
+      if (it.kind !== 'zapH') { strike(false, it.c); for (const b of S.blocks) if (b.c === it.c && !hits.includes(b)) hits.push(b); }
       st('zaps');
       for (const b of hits) { burst(b.c + 0.5, b.r + 0.5, '#9be7ff', 4); damage(b, ball.power); }
       break;
@@ -3918,8 +3918,8 @@ function draw(time) {
     if (!it.kind.startsWith('zap')) continue;
     const rnd2 = seeded(Math.floor(time / 110) * 31 + it.id);
     const a = 0.16 + 0.1 * rnd2();
-    if (it.kind !== 'zapV') bolt(0, it.r + 0.5, W, it.r + 0.5, 18, 0.07, a, 0.025, rnd2);
-    if (it.kind !== 'zapH') bolt(it.c + 0.5, 0, it.c + 0.5, FLOOR, 22, 0.07, a, 0.025, rnd2);
+    if (it.kind !== 'zapV') lineBolt('guide', true, it.r + 0.5, a, rnd2);
+    if (it.kind !== 'zapH') lineBolt('guide', false, it.c + 0.5, a, rnd2);
   }
 
   // blocks
@@ -3961,11 +3961,7 @@ function draw(time) {
     g.addColorStop(0, 'rgba(120,210,255,0)'); g.addColorStop(0.5, `rgba(120,210,255,${0.13 * f})`); g.addColorStop(1, 'rgba(120,210,255,0)');
     ctx.fillStyle = g;
     if (bm.h) ctx.fillRect(0, m - sp, W, sp * 2); else ctx.fillRect(m - sp, 0, sp * 2, FLOOR);
-    for (let k = 0; k < 2; k++) {
-      const al = k ? f * 0.5 : f * 0.85, wd = k ? 0.035 : 0.05;
-      if (bm.h) bolt(0, m, W, m, 16, 0.2, al, wd, Math.random, true);
-      else bolt(m, 0, m, FLOOR, 22, 0.2, al, wd, Math.random, true);
-    }
+    lineBolt('strike', bm.h, m, f * 0.85, Math.random);
   }
 
   // particles
@@ -4329,6 +4325,46 @@ function seeded(n) {
   return () => { t = (t + 0x6D2B79F5) >>> 0; let r = Math.imul(t ^ (t >>> 15), 1 | t); r ^= r + Math.imul(r ^ (r >>> 7), 61 | r); return ((r ^ (r >>> 14)) >>> 0) / 4294967296; };
 }
 // jagged electric line from (x0,y0) to (x1,y1) with a blue glow and white core; forks if asked
+// a strike along a row or column. A stream of balls through the same lightning keeps one strike
+// going rather than stacking a new one per ball, which drew dozens of glowing bolts at once
+function strike(h, k) {
+  const bm = beams.find(x => x.h === h && (h ? x.r : x.c) === k);
+  if (bm) bm.t = bm.life; else beams.push(h ? { h, r: k, t: 0.3, life: 0.3 } : { h, c: k, t: 0.3, life: 0.3 });
+}
+// ---------- pre-drawn lightning ----------
+// A glowing bolt is slow to draw (the glow is a blur), and lightning lines are drawn every frame, so a
+// few shapes of each kind are drawn once into small canvases and the frames flick between them.
+// They are redrawn if the pixel size of a cell changes (rotating, resizing, the help icons).
+const BOLT_VARIANTS = 6, boltSprites = new Map();
+let boltPx = 1;   // device pixels per cell of the sprite being drawn
+function boltSprite(id, v, w, h, paint) {
+  // capped, so a 3x phone screen doesn't hold several megabytes of lightning; the glow hides the softening
+  const px = Math.min(scale * dpr, 130), key = id + ':' + v + ':' + px.toFixed(2);
+  let c = boltSprites.get(key);
+  if (!c) {
+    if (boltSprites.size > 120) boltSprites.clear();
+    c = document.createElement('canvas');
+    c.width = Math.max(1, Math.ceil(w * px)); c.height = Math.max(1, Math.ceil(h * px));
+    const keep = ctx; ctx = c.getContext('2d'); ctx.setTransform(px, 0, 0, px, 0, 0); boltPx = px;
+    try { paint(seeded(v * 7919 + [...id].reduce((n, ch) => (n * 31 + ch.charCodeAt(0)) | 0, 7))); } finally { ctx = keep; }
+    boltSprites.set(key, c);
+  }
+  return c;
+}
+// a bolt the length of a row (h) or column, centred on line m: 'guide' is the faint standing line,
+// 'strike' the forked flash when lightning goes off
+function lineBolt(kind, h, m, alpha, rand) {
+  const strike = kind === 'strike', pad = strike ? 1 : 0.3, len = h ? W : FLOOR;
+  const v = Math.floor(rand() * (strike ? 4 : BOLT_VARIANTS));
+  const c = boltSprite(kind + (h ? 'H' : 'V'), v, h ? len + pad * 2 : pad * 2, h ? pad * 2 : len + pad * 2, r => {
+    const x0 = pad, x1 = h ? len + pad : pad, y0 = pad, y1 = h ? pad : len + pad;
+    if (strike) { bolt(x0, y0, x1, y1, h ? 16 : 22, 0.2, 1, 0.05, r, true); bolt(x0, y0, x1, y1, h ? 16 : 22, 0.2, 0.59, 0.035, r, true); }
+    else bolt(x0, y0, x1, y1, h ? 18 : 22, 0.07, 1, 0.025, r);
+  });
+  const base = ctx.globalAlpha; ctx.globalAlpha = base * alpha;
+  if (h) ctx.drawImage(c, -pad, m - pad, len + pad * 2, pad * 2); else ctx.drawImage(c, m - pad, -pad, pad * 2, len + pad * 2);
+  ctx.globalAlpha = base;
+}
 function bolt(x0, y0, x1, y1, segs, amp, alpha, width, rand, forks, glow = '#3fb8ff', branch = '#8fdcff') {
   const dx = x1 - x0, dy = y1 - y0, len = Math.hypot(dx, dy), nx = -dy / len, ny = dx / len;
   const pts = [[x0, y0]];
@@ -4340,7 +4376,7 @@ function bolt(x0, y0, x1, y1, segs, amp, alpha, width, rand, forks, glow = '#3fb
   const path = () => { ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]); for (const q of pts) ctx.lineTo(q[0], q[1]); };
   ctx.save();
   ctx.lineJoin = 'round'; ctx.lineCap = 'round';
-  ctx.shadowColor = glow; ctx.shadowBlur = width * 6 * scale * dpr;
+  ctx.shadowColor = glow; ctx.shadowBlur = width * 6 * boltPx;
   ctx.globalAlpha = alpha; ctx.strokeStyle = glow; ctx.lineWidth = width * 2.2; path(); ctx.stroke();
   ctx.shadowBlur = 0; ctx.strokeStyle = '#e8f9ff'; ctx.lineWidth = width * 0.8; path(); ctx.stroke();
   if (forks) {
@@ -4359,17 +4395,23 @@ function drawZap(it, x, y, time, pulse) {
   const g = ctx.createRadialGradient(x, y, 0.03, x, y, 0.34);
   g.addColorStop(0, '#16426e'); g.addColorStop(0.75, '#0b1f3d'); g.addColorStop(1, 'rgba(63,184,255,0.0)');
   ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, 0.34, 0, Math.PI * 2); ctx.fill();
-  ctx.save(); ctx.shadowColor = '#3fb8ff'; ctx.shadowBlur = 0.15 * scale * dpr;
-  ctx.lineWidth = 0.035; ctx.strokeStyle = `rgba(110,210,255,${0.65 + 0.35 * rand()})`;
-  ctx.beginPath(); ctx.arc(x, y, 0.29 * pulse, 0, Math.PI * 2); ctx.stroke(); ctx.restore();
-  // crackling arcs round the rim
-  for (let k = 0; k < 2; k++) {
-    const a = rand() * Math.PI * 2, b = a + 0.5 + rand() * 0.6;
-    bolt(x + Math.cos(a) * 0.3, y + Math.sin(a) * 0.3, x + Math.cos(b) * 0.3, y + Math.sin(b) * 0.3, 4, 0.05, 0.8, 0.018, rand);
-  }
-  // the bolt itself shows which way it strikes
-  if (it.kind !== 'zapV') bolt(x - 0.22, y, x + 0.22, y, 5, 0.07, 1, 0.03, rand);
-  if (it.kind !== 'zapH') bolt(x, y - 0.22, x, y + 0.22, 5, 0.07, 1, 0.03, rand);
+  const base = ctx.globalAlpha, ringA = 0.65 + 0.35 * rand(), rs = 0.45 * pulse;
+  ctx.globalAlpha = base * ringA;
+  ctx.drawImage(boltSprite('ring', 0, 0.9, 0.9, () => {
+    ctx.shadowColor = '#3fb8ff'; ctx.shadowBlur = 0.15 * boltPx;
+    ctx.lineWidth = 0.035; ctx.strokeStyle = 'rgb(110,210,255)';
+    ctx.beginPath(); ctx.arc(0.45, 0.45, 0.29, 0, Math.PI * 2); ctx.stroke();
+  }), x - rs, y - rs, rs * 2, rs * 2);
+  // crackling arcs round the rim, and the bolt itself showing which way it strikes
+  ctx.globalAlpha = base;
+  ctx.drawImage(boltSprite(it.kind, Math.floor(rand() * BOLT_VARIANTS), 0.9, 0.9, r => {
+    for (let k = 0; k < 2; k++) {
+      const a = r() * Math.PI * 2, b = a + 0.5 + r() * 0.6;
+      bolt(0.45 + Math.cos(a) * 0.3, 0.45 + Math.sin(a) * 0.3, 0.45 + Math.cos(b) * 0.3, 0.45 + Math.sin(b) * 0.3, 4, 0.05, 0.8, 0.018, r);
+    }
+    if (it.kind !== 'zapV') bolt(0.23, 0.45, 0.67, 0.45, 5, 0.07, 1, 0.03, r);
+    if (it.kind !== 'zapH') bolt(0.45, 0.23, 0.45, 0.67, 5, 0.07, 1, 0.03, r);
+  }), x - 0.45, y - 0.45, 0.9, 0.9);
 }
 
 function drawPortalLink(a, o, time) {
