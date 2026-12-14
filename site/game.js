@@ -13,6 +13,14 @@ const TAIL_FROM = 20, TAIL_SHARE = 0.1, TAIL_MAX = 3;   // shots of 20+ balls: o
 const M = 0.04;               // gap around each block
 const ITEM_R = 0.3;           // trigger radius of specials
 const SPLIT_MIN = 15 * Math.PI / 180;   // a splitter sends its two balls at least this far apart from vertical
+const SPLIT_BOOST = 1.5;      // speed of balls a crowded splitter sends left and right
+// the split halves mirror each other left-right, at least SPLIT_MIN either side of straight up or
+// down, so a near-vertical ball still visibly splits. Sets the ball's speed to sp.
+function splitAngle(o, sp) {
+  const cur = Math.hypot(o.vx, o.vy) || 1, sx = Math.sin(SPLIT_MIN) * sp;
+  o.vx *= sp / cur; o.vy *= sp / cur;
+  if (Math.abs(o.vx) < sx) { o.vx = (o.vx < 0 ? -1 : 1) * sx; o.vy = (o.vy < 0 ? -1 : 1) * Math.cos(SPLIT_MIN) * sp; }
+}
 const strip = (k, v) => (k === 'poly' || k === 'flash' || k === 'squash') ? undefined : v;
 const SAVE_KEY = 'bounceblocks.save.v1';
 const BEST_KEY = 'bounceblocks.best.v1';
@@ -582,10 +590,10 @@ function findHit(x, y, vy = 0) {
 function fixAngle(o) {
   // keep balls from travelling almost flat forever
   if (o.missile) return;
-  const min = 0.12 * SPEED;
+  const sp = o.boost ? Math.hypot(o.vx, o.vy) : SPEED, min = 0.12 * sp;   // a boosted ball keeps its speed
   if (Math.abs(o.vy) < min) {
     o.vy = o.vy <= 0 ? -min : min;
-    o.vx = Math.sign(o.vx || 1) * Math.sqrt(SPEED * SPEED - min * min);
+    o.vx = Math.sign(o.vx || 1) * Math.sqrt(sp * sp - min * min);
   }
 }
 
@@ -790,14 +798,19 @@ function triggerItem(it, ball) {
       if ((ball.rings ||= []).includes(it.id)) break;
       ball.rings.push(it.id); it.used = true; ball.lives += 2; break;
     case 'split': {
+      // too many balls out to add more: the splitter stays put and splits the stream instead, sending
+      // balls alternately left and right, and faster
+      if (balls.length > 400) {
+        it.flip = !it.flip;
+        ball.boost = SPLIT_BOOST;
+        splitAngle(ball, SPEED * SPLIT_BOOST);
+        if (it.flip) ball.vx = -ball.vx;
+        ball.color = '#b9a8ff';
+        break;
+      }
       if (ball.clone) break;
       it.used = true;
-      // too many balls out already: make this one hit twice as hard instead of adding another
-      if (balls.length > 400) { ball.power = Math.min(8, ball.power * 2); burst(cx, cy, '#b9a8ff', 6); break; }
-      // the two balls mirror each other left-right, at least SPLIT_MIN either side of straight up or
-      // down, so a near-vertical ball still visibly splits
-      const sp = Math.hypot(ball.vx, ball.vy), sx = Math.sin(SPLIT_MIN) * sp;
-      if (Math.abs(ball.vx) < sx) { ball.vx = (ball.vx < 0 ? -1 : 1) * sx; ball.vy = (ball.vy < 0 ? -1 : 1) * Math.cos(SPLIT_MIN) * sp; }
+      splitAngle(ball, Math.hypot(ball.vx, ball.vy));
       balls.push({ x: ball.x, y: ball.y, vx: -ball.vx, vy: ball.vy, power: ball.power, lives: ball.lives,
         clone: true, inside: new Set([it.id]) });
       break;
@@ -3690,7 +3703,8 @@ function tick(dt) {
       for (let s = 0; s < n && !o.dead && !o.done; s++) stepBall(o, hl);
       continue;
     }
-    for (let s = 0; s < steps && !o.dead && !o.done; s++) stepBall(o, h);
+    const n = o.boost ? Math.ceil(steps * o.boost) : steps, hb = dt / n;   // faster balls take smaller steps
+    for (let s = 0; s < n && !o.dead && !o.done; s++) stepBall(o, hb);
   }
   balls = balls.filter(o => !o.dead && !o.done);
   idleT = queue === 0 && balls.length === 0 ? idleT + dt : 0;
