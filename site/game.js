@@ -3919,7 +3919,63 @@ function drawBlock(b, time) {
     text(s, tx, ty, sz, NUM, '#fff');
   }
 }
+// ---------- performance panel ----------
+// Open the game with #perf on the address, or tap Level 5 times quickly, to show a panel with the
+// frame rate and where each frame's time goes: physics, drawing (split by layer) and the rest.
+// The ms figures are the script's own time. Phones draw on the graphics chip after the script has
+// run, so a layer can be cheap here and still slow the game down: tap a layer to stop drawing it
+// and watch whether the frame rate recovers.
+const PERF_LAYERS = ['background', 'scenes', 'lightning', 'blocks', 'items', 'effects', 'particles', 'balls', 'launcher', 'overlay'];
+const perf = { on: false, cur: null, t: 0, acc: {}, sim: 0, js: 0, frames: 0, worst: 0, since: 0, prev: 0, off: new Set(), real: null, sink: null, el: null };
+function pmark(name) {
+  if (!perf.on) return;
+  const n = performance.now();
+  if (perf.cur) perf.acc[perf.cur] = (perf.acc[perf.cur] || 0) + n - perf.t;
+  perf.cur = name; perf.t = n;
+  if (name === 'background') perf.real = ctx;
+  if (!perf.real) return;
+  // a hidden layer still runs its code but draws into a 1-pixel canvas, so nothing reaches the screen
+  if (name && perf.off.has(name)) { perf.sink ||= document.createElement('canvas').getContext('2d'); perf.sink.setTransform(perf.real.getTransform()); ctx = perf.sink; }
+  else ctx = perf.real;
+  if (!name) perf.real = null;
+}
+function perfShow(on) {
+  perf.on = on; perf.acc = {}; perf.sim = perf.js = perf.frames = perf.worst = 0; perf.since = performance.now(); perf.off.clear();
+  if (on && !perf.el) {
+    const el = perf.el = document.createElement('div');
+    el.style.cssText = 'position:fixed;left:6px;top:calc(env(safe-area-inset-top) + 56px);z-index:60;background:rgba(10,6,24,0.86);color:#e8e4f5;font:11px/1.35 ui-monospace,Menlo,monospace;padding:6px 8px;border-radius:8px;white-space:pre;user-select:none;-webkit-user-select:none;pointer-events:none';
+    el.addEventListener('click', e => {
+      const l = e.target.closest('[data-l]')?.dataset.l; if (!l || l === 'background') return;   // hiding it would leave old frames smeared
+      if (perf.off.has(l)) perf.off.delete(l); else perf.off.add(l);
+      perfPanel();
+    });
+    document.body.appendChild(el);
+  }
+  if (perf.el) perf.el.style.display = on ? '' : 'none';
+}
+function perfFrame(t, simMs, jsMs) {
+  if (!perf.on) return;
+  const gap = perf.prev ? t - perf.prev : 0; perf.prev = t;
+  perf.frames++; perf.sim += simMs; perf.js += jsMs; perf.worst = Math.max(perf.worst, gap);
+  if (t - perf.since >= 1000) perfPanel(t);
+}
+let perfLast = '';
+function perfPanel(t) {
+  if (t) {
+    const f = perf.frames || 1, secs = (t - perf.since) / 1000, draw = PERF_LAYERS.reduce((n, l) => n + (perf.acc[l] || 0), 0) / f;
+    perfLast = `<b>${(perf.frames / secs).toFixed(0)} fps</b>  worst ${perf.worst.toFixed(0)} ms\n` +
+      `script ${(perf.js / f).toFixed(2)} ms a frame\n  physics    ${(perf.sim / f).toFixed(2).padStart(6)}\n  drawing    ${draw.toFixed(2).padStart(6)}\n  other      ${Math.max(0, perf.js / f - perf.sim / f - draw).toFixed(2).padStart(6)}\n` +
+      `drawing by layer (tap to hide)` + '%ROWS%' +
+      `balls ${balls.length}  sparks ${parts.length}  blocks ${S.blocks.length}`;
+    perf.lastRows = PERF_LAYERS.map(l => [l, (perf.acc[l] || 0) / f]);
+    perf.acc = {}; perf.sim = perf.js = perf.frames = perf.worst = 0; perf.since = t;
+  }
+  if (perf.el && perfLast) perf.el.innerHTML = perfLast.replace('%ROWS%', (perf.lastRows || []).map(([l, ms]) => `<div data-l="${l}" style="pointer-events:auto;padding:1px 0;${perf.off.has(l) ? 'opacity:.45;text-decoration:line-through' : ''}">  ${l.padEnd(11)}${ms.toFixed(2).padStart(6)}</div>`).join(''));
+}
+addEventListener('hashchange', () => { if (location.hash === '#perf' || perf.on) perfShow(location.hash === '#perf'); });
+
 function draw(time) {
+  pmark('background');
   const sk = shake > 0 ? shake * 0.35 * scale * dpr : 0;
   shx = (Math.random() - 0.5) * sk; shy = (Math.random() - 0.5) * sk;
   ctx.setTransform(dpr * scale, 0, 0, dpr * scale, shx, shy);
@@ -3933,9 +3989,11 @@ function draw(time) {
     ctx.fillStyle = `rgba(255,60,90,${0.12 + 0.08 * Math.sin(time / 150)})`; ctx.fillRect(0, ROWS - 1, W, 1);
   }
 
+  pmark('scenes');
   drawStalk(time);
 
   // lightning guides
+  pmark('lightning');
   for (const it of S.items) {
     if (!it.kind.startsWith('zap')) continue;
     const rnd2 = seeded(Math.floor(time / 110) * 31 + it.id);
@@ -3945,13 +4003,17 @@ function draw(time) {
   }
 
   // blocks
+  pmark('blocks');
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   for (const b of S.blocks) if (!b.ice) drawBlock(b, time);
   drawIceMelts();
 
   // items, then ice cubes, which slide over them
+  pmark('items');
   for (const it of S.items) drawItem(it, time);
+  pmark('blocks');
   for (const b of S.blocks) if (b.ice) drawBlock(b, time);
+  pmark('scenes');
   drawTendrils(time);
   drawMoon(time);
   drawPrinter(time, mode === 'run');   // the whole printer sits in front of the blocks beside it
@@ -3972,8 +4034,10 @@ function draw(time) {
   for (const f of S.flamingos || []) drawFlamingo(f, time);
 
   // flashes and beams
+  pmark('effects');
   drawChainFx();
   for (const f of flashes) { ctx.fillStyle = `rgba(${f.color},${f.t * 1.5})`; ctx.fillRect(f.c, f.r, f.w, f.h); }
+  pmark('lightning');
   for (const bm of beams) {
     const f = bm.t / (bm.life || 0.3);
     // a fresh jagged shape every frame makes it crackle
@@ -3987,6 +4051,7 @@ function draw(time) {
   }
 
   // particles
+  pmark('particles');
   for (const p of parts) {
     ctx.globalAlpha = Math.min(1, p.t * 2); ctx.fillStyle = p.color;
     if (p.conf) {
@@ -4001,6 +4066,7 @@ function draw(time) {
 
   // balls. A crowded stream keeps fewer trail dots (none past 500 balls), so the balls stay apart
   // and there is less to draw
+  pmark('balls');
   const nb = balls.length, keepTrail = nb <= 120 ? 12 : nb <= 300 ? 6 : nb <= 500 ? 2 : 0;
   for (const o of balls) {
     if (o.power > 1 && !o.rocket) {
@@ -4021,6 +4087,7 @@ function draw(time) {
   }
 
   // launcher, aim
+  pmark('launcher');
   drawCannon(time);
   drawPodFx(Math.min(0.05, cannonDt));
   if (mode === 'run' && firstLand != null) {
@@ -4053,6 +4120,7 @@ function draw(time) {
     }
     ctx.globalAlpha = 1;
   }
+  pmark('overlay');
   for (const a of abducted) {
     const u = S.ufo, f = a.t / REEL, p = 1 - f, e = p * p;
     let ax = a.x, ay = a.y;
@@ -4077,6 +4145,7 @@ function draw(time) {
     ctx.beginPath(); ctx.arc(k.x, k.y, R * 0.8, 0, Math.PI * 2); ctx.fill();
   }
   if (banner) drawBanner();
+  pmark(null);
 }
 
 // where a rocket is drawn: swung to the side of its real path, kept inside the walls
@@ -4842,6 +4911,7 @@ function drawHelpIcons(time) {
 // ---------- main loop ----------
 let last = performance.now();
 function frame(t) {
+  const js0 = perf.on ? performance.now() : 0; let simMs = 0;
   let dt = Math.min(0.05, (t - last) / 1000); last = t;
   if (document.hidden) dt = 0;
   if (!paused && mode === 'run') {
@@ -4852,8 +4922,9 @@ function frame(t) {
     const mult = Math.min(4, auto * (fast ? 2 : 1)) * tail;
     if (Math.abs(mult - speedMult) > 0.05) { speedMult = mult; updateHud(); }
     acc += dt * mult;
-    let n = 0;
+    let n = 0; const s0 = perf.on ? performance.now() : 0;
     while (acc >= TICK && n < 120 && mode === 'run') { tick(TICK); acc -= TICK; n++; }
+    if (perf.on) simMs = performance.now() - s0;
     if (n >= 120) acc = 0;
   }
   if (!paused && S.chain && S.chain.grow < 9) S.chain.grow += dt * 3.5;   // strands reach out
@@ -4905,6 +4976,7 @@ function frame(t) {
   checkTips(Math.min(0.05, dt || 0.016));
   draw(t);
   if ($('help').classList.contains('show')) drawHelpIcons(t);
+  if (perf.on) perfFrame(t, simMs, performance.now() - js0);
   requestAnimationFrame(frame);
 }
 
@@ -5096,6 +5168,16 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) return;
   setTimeout(() => { if (!document.hidden && Sound.on && !Sound.running && !$('soundAsk').classList.contains('show')) askSound(); }, 600);
 });
+// the performance panel: #perf on the address, or 5 quick taps on Level (for the home-screen app,
+// which has no address bar)
+if (location.hash === '#perf') perfShow(true);
+{
+  let taps = [];
+  $('level').parentElement.addEventListener('click', () => {
+    const n = performance.now(); taps = taps.filter(x => n - x < 2000); taps.push(n);
+    if (taps.length >= 5) { taps = []; perfShow(!perf.on); }
+  });
+}
 requestAnimationFrame(frame);
 
 // offline support (kept here rather than in an inline script, so the page's security policy can refuse inline scripts)
