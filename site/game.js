@@ -417,9 +417,9 @@ const Sound = (() => {
     printDone: () => notes([660, 880, 1320], 0.1, { type: 'triangle', vol: 0.1, dur: 0.16 }),
     // ice: a frosty crackle coming in, glassy clinks, a scrape as cubes slide, a crunch when one breaks
     iceIn: () => { crackle(1.1, { vol: 0.14, f: 6000, density: 70, hpf: 3500 }); notes([1568, 2093, 2637, 3136], 0.09, { type: 'triangle', vol: 0.05, dur: 0.35 }); },
-    iceHit: () => ready('iceHit', 45) && tone(2200 + Math.random() * 1400, 0.09, { type: 'triangle', vol: 0.045, attack: 0.002 }),
+    iceHit: () => ready('iceHit', 45) && tone(2200 + dripRand() * 1400, 0.09, { type: 'triangle', vol: 0.045, attack: 0.002 }),
     iceSlide: () => ready('iceSlide', 90) && noise(0.32, { f: 2600, f2: 1400, q: 3, vol: 0.07, attack: 0.02 }),
-    iceLand: () => ready('iceLand', 70) && (tone(1700 + Math.random() * 500, 0.07, { type: 'triangle', vol: 0.04, attack: 0.002 }), noise(0.06, { f: 3000, q: 2, vol: 0.08 })),
+    iceLand: () => ready('iceLand', 70) && (tone(1700 + dripRand() * 500, 0.07, { type: 'triangle', vol: 0.04, attack: 0.002 }), noise(0.06, { f: 3000, q: 2, vol: 0.08 })),
     iceBreak: () => ready('iceBreak', 50) && (noise(0.14, { f: 5000, type: 'highpass', vol: 0.28, attack: 0.001 }), notes([3136, 2637, 2349], 0.035, { type: 'triangle', vol: 0.035, dur: 0.12 })),
     iceMelt: () => { noise(1.3, { f: 1400, f2: 250, type: 'lowpass', vol: 0.22, attack: 0.05 }); tone(900, 1.1, { f2: 260, vol: 0.05 }); },
     iceWin: () => notes([1047, 1319, 1568, 2093, 2637], 0.07, { type: 'triangle', vol: 0.09, dur: 0.3 }),
@@ -2704,7 +2704,8 @@ function drawPrinter(time, live = mode === 'run', layer = 'both') {
 }
 
 // ---------- ice scene ----------
-// Ice cubes arrive in the new rows for the first 6 turns. They have numbers like any other block.
+// Ice cubes arrive in the new rows for the first 6 turns. They have numbers like any other block. One
+// with nothing under it falls straight away until it lands. Cubes in the pile at the bottom don't slide.
 // While balls are flying they melt and get slippery: now and then a cube slides sideways into a space
 // beside it with no block in it (bonuses and modifiers don't get in its way and are left where they are), and if it slides over a gap it drops until it lands on something. Cubes that land
 // sit at an angle; on the bottom row, or on another cube there, they join the pile and no longer move
@@ -2738,6 +2739,18 @@ function addIceRow() {
     const plain = S.blocks.filter(b => b.r === 0 && !b.ice && !b.bomb && !b.robot && !b.cat && !b.penguin && !b.spore && !b.seed && !b.goo);
     for (const b of plain.slice(0, n)) { delete b.o; b.shape = 'sq'; b.hp = hp; b.ice = cube(b.c).ice; sc.made++; }
   }
+  rebuildMap();
+  for (const b of S.blocks) if (b.ice && b.r === 0) dropNewIce(b);
+}
+// a new cube with nothing under it falls straight away, until it lands on a block, a cube or the bottom.
+// Where it lands is settled at once; the fall itself is only shown.
+function dropNewIce(b) {
+  let r = b.r;
+  while (iceFree(b.c, r + 1)) r++;
+  if (r === b.r) return;
+  const k = b.ice;
+  k.dy = (k.dy || 0) - (r - b.r); k.vy = 0; k.fell = true;
+  moveIce(b, b.c, r); settleIce(b);
 }
 // size and angle a cube is heading for: it shrinks as it melts, and cubes in the pile tip over
 function iceTarget(b) {
@@ -2779,6 +2792,11 @@ function settleIce(b) {
   if (now && !k.settled) { k.tilt = (chance(0.5) ? -1 : 1) * (0.2 + Math.random() * 0.5); k.lean = Math.random() * 2 - 1; }
   k.settled = now;
 }
+// part of the pile at the bottom: on the bottom row, or on a cube that is
+function inPile(b) {
+  for (let r = b.r; r < ROWS - 1; r++) { const u = blockAt(b.c, r + 1); if (!u || !u.ice) return false; }
+  return true;
+}
 function iceMoving() { return S.blocks.some(b => b.ice && (b.ice.dx || b.ice.dy)); }
 // fixed step, while balls are flying: cubes slide, drop and land
 function iceTick(dt) {
@@ -2798,7 +2816,7 @@ function iceTick(dt) {
       else if (!k.dy) { k.vy = 0; settleIce(b); b.squash = 0.2; Sound.play('iceLand'); burst(b.c + 0.5, b.r + 0.95, '#cfefff', 5); }
     } else if (k.fell && iceFree(b.c, b.r + 1)) {   // a cube that has fallen before falls again when what held it up is gone
       moveIce(b, b.c, b.r + 1); k.dy = -1; k.vy = 0;
-    } else if (flying && k.moves < ICE_MOVES && (k.cd -= dt) <= 0) {
+    } else if (flying && k.moves < ICE_MOVES && !inPile(b) && (k.cd -= dt) <= 0) {
       k.cd = 0.6 + Math.random() * 1.2;
       const m = Math.min(1, (k.age || 0) / ICE_TURNS);
       if (!chance(ICE_SLIDE + 0.5 * m)) continue;
@@ -2824,13 +2842,23 @@ function easeIce(b, dt) {
   if (nh !== k.hs || na !== k.a) { k.hs = nh; k.a = na; b.poly = icePoly(b); }
 }
 // the moment a shot is fired every cube takes its final shape, so a shot plays the same however soon it's fired
-function snapIce() { for (const b of S.blocks) if (b.ice) { [b.ice.hs, b.ice.a] = iceTarget(b); b.poly = icePoly(b); } }
+function snapIce() { for (const b of S.blocks) if (b.ice) { b.ice.dy = 0; b.ice.vy = 0; [b.ice.hs, b.ice.a] = iceTarget(b); b.poly = icePoly(b); } }
 // every frame: cubes drip as they melt
 function updateIce(dt) {
   if (!S.blocks) return;
   for (const b of S.blocks) {
     const k = b.ice; if (!k) continue;
-    if (mode !== 'run') easeIce(b, dt);
+    if (mode !== 'run') {
+      easeIce(b, dt);
+      if (k.dy < 0) {   // a new cube falling into place
+        k.vy = (k.vy || 0) + 22 * dt; k.dy = Math.min(0, k.dy + k.vy * dt);
+        if (!k.dy) {   // landing puff: its own random numbers, since it happens between shots
+          k.vy = 0; b.squash = 0.2; Sound.play('iceLand');
+          for (let i = 0; i < 5; i++) parts.push({ x: b.c + 0.5 + (dripRand() - 0.5) * 0.6, y: b.r + 0.95, vx: (dripRand() - 0.5) * 3, vy: -1 - dripRand() * 2, t: 0.4, color: '#cfefff' });
+        }
+        b.poly = icePoly(b);
+      }
+    }
     const m = Math.min(1, (k.age || 0) / ICE_TURNS);
     if (mode !== 'over' && dripRand() < dt * (0.15 + 0.8 * m)) {
       const [cx, cy, h2] = iceGeom(b);
