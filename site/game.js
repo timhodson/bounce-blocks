@@ -8,6 +8,8 @@ const R = 0.13;               // ball radius
 const SPEED = 16;             // cells per second
 const TICK = 1 / 120;         // physics step
 const LAUNCH_GAP = 0.075;     // seconds between balls
+const MAX_STREAM = 3;         // the whole stream leaves the cannon within this many seconds: big shots fire faster
+const TAIL_FROM = 20, TAIL_SHARE = 0.1, TAIL_MAX = 3;   // shots of 20+ balls: once 10% or fewer are left, ramp up to 3x
 const M = 0.04;               // gap around each block
 const ITEM_R = 0.3;           // trigger radius of specials
 const strip = (k, v) => (k === 'poly' || k === 'flash' || k === 'squash') ? undefined : v;
@@ -41,6 +43,7 @@ let undoSnap = null;
 let best = +(localStorage.getItem(BEST_KEY) || 1);
 let mode = 'aim'; // aim | run | over
 let balls = [], queue = 0, launchTimer = 0, aimDir = null, firstLand = null;
+let launchGap = LAUNCH_GAP, shotSize = 0, tailT = 0, lastShotT = -1;
 let idleT = 0, runTime = 0, realTime = 0, speedMult = 1, fast = false, acc = 0, collected = 0, freezeNext = false;
 let beams = [], parts = [], flashes = [];
 let rockets = [], portalTurn = 0, portalBack = 0;
@@ -3553,6 +3556,8 @@ function fire(dx, dy) {
   doubleShot = armed && S.barrels > 0;
   if (doubleShot) S.barrels--;
   armed = false;
+  launchGap = Math.min(LAUNCH_GAP, MAX_STREAM / S.balls);
+  shotSize = S.balls * (doubleShot ? 2 : 1); tailT = 0; lastShotT = -1;
   freezeSpent = freezeArmed && S.freezes > 0;
   if (freezeSpent) { S.freezes--; freezeNext = true; st('freezesUsed'); }
   freezeArmed = false;
@@ -3628,27 +3633,28 @@ function tick(dt) {
   runTime += dt;
   updateUfo(dt);
   updateRobots(dt);
-  if (queue > 0) {
-    launchTimer -= dt;
-    if (launchTimer <= 0) {
-      launchTimer += LAUNCH_GAP; queue--;
-      if (!queue && steerShot) { steering = false; aim = null; updateHud(); }
-      const off = doubleShot ? 0.17 : 0;
-      const special = streamKind(launchIdx++, S.balls);
-      for (const side of doubleShot ? [-1, 1] : [0]) {
-        const x = Math.max(R, Math.min(W - R, S.launchX - aimDir[1] * off * side));
-        const y = FLOOR - R + aimDir[0] * off * side * 0.3;
-        Sound.play('shoot'); cannonShot();
-        balls.push({ x, y: Math.min(FLOOR - R, y), vx: aimDir[0] * SPEED, vy: aimDir[1] * SPEED,
-          power: 1, lives: 0, clone: false, extra: side === 1, inside: new Set(),
-          color: doubleShot ? '#ffd54a' : undefined });
-        const nb = balls[balls.length - 1];
-        if (special && side !== 1) {
-          nb.x = podX(S.launchX); nb.y = FLOOR - POD_PIV; podFire(special);   // specials come out of the side launcher
-          if (special === 'missile') { const ma = missileAim(nb.x); if (ma != null) { nb.vx = Math.cos(ma) * SPEED; nb.vy = Math.sin(ma) * SPEED; } }
-          if (special === 'rocket') { nb.spiral = 0; nb.rocket = true; nb.power = rocketPower(); nb.color = '#ff7a3d'; st('rockets'); Sound.play('rocket'); }
-          else { nb.missile = true; nb.color = '#e8e8f0'; st('missiles'); Sound.play('rocket'); }
-        }
+  if (queue > 0) launchTimer -= dt;
+  // the gap can be shorter than a tick, so several balls may leave in one tick; each gets a head start
+  // of however long ago it left, so a dense stream stays spread out along its path
+  while (queue > 0 && launchTimer <= 0) {
+    const lead = Math.min(dt, -launchTimer);
+    launchTimer += launchGap; queue--;
+    if (!queue && steerShot) { steering = false; aim = null; updateHud(); }
+    const off = doubleShot ? 0.17 : 0;
+    const special = streamKind(launchIdx++, S.balls);
+    for (const side of doubleShot ? [-1, 1] : [0]) {
+      const x = Math.max(R, Math.min(W - R, S.launchX - aimDir[1] * off * side));
+      const y = FLOOR - R + aimDir[0] * off * side * 0.3;
+      if (runTime - lastShotT >= 0.06 || lastShotT < 0) { Sound.play('shoot'); cannonShot(); lastShotT = runTime; }   // no machine-gun noise on dense streams
+      balls.push({ lead, x, y: Math.min(FLOOR - R, y), vx: aimDir[0] * SPEED, vy: aimDir[1] * SPEED,
+        power: 1, lives: 0, clone: false, extra: side === 1, inside: new Set(),
+        color: doubleShot ? '#ffd54a' : undefined });
+      const nb = balls[balls.length - 1];
+      if (special && side !== 1) {
+        nb.x = podX(S.launchX); nb.y = FLOOR - POD_PIV; podFire(special);   // specials come out of the side launcher
+        if (special === 'missile') { const ma = missileAim(nb.x); if (ma != null) { nb.vx = Math.cos(ma) * SPEED; nb.vy = Math.sin(ma) * SPEED; } }
+        if (special === 'rocket') { nb.spiral = 0; nb.rocket = true; nb.power = rocketPower(); nb.color = '#ff7a3d'; st('rockets'); Sound.play('rocket'); }
+        else { nb.missile = true; nb.color = '#e8e8f0'; st('missiles'); Sound.play('rocket'); }
       }
     }
   }
@@ -3657,10 +3663,17 @@ function tick(dt) {
   for (const o of balls) {
     const tp = o.spiral != null ? rocketPos(o) : [o.x, o.y];
     (o.trail ||= []).push(tp[0], tp[1]); if (o.trail.length > 12) o.trail.splice(0, 2);
+    if (o.lead != null) {   // launched during this tick: only move it as far as it has had time to go
+      const n = Math.ceil(o.lead / h), hl = n ? o.lead / n : 0; delete o.lead;
+      for (let s = 0; s < n && !o.dead && !o.done; s++) stepBall(o, hl);
+      continue;
+    }
     for (let s = 0; s < steps && !o.dead && !o.done; s++) stepBall(o, h);
   }
   balls = balls.filter(o => !o.dead && !o.done);
   idleT = queue === 0 && balls.length === 0 ? idleT + dt : 0;
+  // the tail of a big shot: only a few balls still out, so hurry them along
+  tailT = queue === 0 && shotSize >= TAIL_FROM && balls.length <= Math.ceil(shotSize * TAIL_SHARE) ? tailT + dt : 0;
   updateChainFx(dt);
   updateGoo(dt);
   printerTick(dt);
@@ -4755,7 +4768,8 @@ function frame(t) {
     realTime += dt;
     // after 10s start speeding up slowly: 1.5x at 15s, 2x at 20s, capped at 2.5x
     const auto = Math.min(2.5, 1 + Math.max(0, realTime - 10) / 10);
-    const mult = Math.min(4, auto * (fast ? 2 : 1));
+    const tail = Math.min(TAIL_MAX, 1 + tailT * 2);   // ramps in over a second of game time
+    const mult = Math.min(4, auto * (fast ? 2 : 1)) * tail;
     if (Math.abs(mult - speedMult) > 0.05) { speedMult = mult; updateHud(); }
     acc += dt * mult;
     let n = 0;
