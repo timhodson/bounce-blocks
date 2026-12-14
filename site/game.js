@@ -2705,8 +2705,8 @@ function drawPrinter(time, live = mode === 'run', layer = 'both') {
 
 // ---------- ice scene ----------
 // Ice cubes arrive in the new rows for the first 6 turns. They have numbers like any other block.
-// While balls are flying they melt and get slippery: now and then a cube slides sideways into a free
-// space beside it, and if it slides over a gap it drops until it lands on something. Cubes that land
+// While balls are flying they melt and get slippery: now and then a cube slides sideways into a space
+// beside it with no block in it (a +1 ball or power-up there is collected, other specials are smashed), and if it slides over a gap it drops until it lands on something. Cubes that land
 // sit at an angle; on the bottom row, or on another cube there, they join the pile and no longer move
 // down with the rows. Blocks moving down onto the pile crush the cubes in their way. As cubes melt they shrink
 // and tip further, leaving gaps that balls can get into. Clear every cube once the last row of ice has
@@ -2763,12 +2763,27 @@ function icePoly(b) {
   const [cx, cy, hs, a] = iceGeom(b), c = Math.cos(a), s = Math.sin(a);
   return [[-hs, -hs], [hs, -hs], [hs, hs], [-hs, hs]].map(([x, y]) => [cx + x * c - y * s, cy + x * s + y * c]);
 }
+// a square with no block in it is free, even if a bonus or modifier is there
 function iceFree(c, r) {
-  return c >= 0 && c < COLS && r >= 0 && r < ROWS && !blockAt(c, r) && !S.items.some(it => it.c === c && it.r === r && !it.used);
+  return c >= 0 && c < COLS && r >= 0 && r < ROWS && !blockAt(c, r);
 }
 function moveIce(b, c, r) {
   if (cellMap.get(b.r * COLS + b.c) === b) cellMap.delete(b.r * COLS + b.c);
   b.c = c; b.r = r; cellMap.set(r * COLS + c, b);
+  iceCover(c, r);
+}
+// a cube moving onto a bonus or modifier knocks it out: +1 balls and power-ups are yours, the rest are smashed
+function iceCover(c, r) {
+  const hit = S.items.filter(it => it.c === c && it.r === r && !it.used);
+  if (!hit.length) return;
+  for (const it of hit) {
+    if (it.kind === 'plus') {
+      if (mode === 'run') collected++; else S.balls++;
+      removeItem(it); burst(c + 0.5, r + 0.5, '#7ef0a8', 8); floatText(c + 0.5, r + 0.2, '+1', '#7ef0a8'); Sound.play('ding');
+    } else if (it.kind === 'rocketPU' || it.kind === 'missilePU' || it.kind === 'steerPU') triggerItem(it, null);
+    else { removeItem(it); burst(c + 0.5, r + 0.5, ITEMS[it.kind].tint || '#cfefff', 10); }
+  }
+  prunePortals();
 }
 // in the pile: on the bottom row, or on top of another cube
 function settleIce(b) {
@@ -2884,13 +2899,8 @@ function shiftBlocks() {
 function iceTurn() {
   const sc = iceScene(); if (!sc) return;
   rebuildMap();
-  // an item that moved down into a cube in the pile is pushed out: a +1 ball is collected
-  S.items = S.items.filter(it => {
-    const b = blockAt(it.c, it.r); if (!b || !b.ice) return true;
-    if (it.kind === 'plus') S.balls++;
-    return false;
-  });
-  prunePortals();
+  // an item that moved down into a cube in the pile is knocked out too
+  for (const b of S.blocks) if (b.ice) iceCover(b.c, b.r);
   for (const b of S.blocks) {
     const k = b.ice; if (!k) continue;
     k.dx = 0; k.dy = 0; k.vy = 0; k.moves = 0; k.cd = 0.3 + Math.random() * 1.5;
