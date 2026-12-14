@@ -4094,7 +4094,6 @@ function drawLives(o) {
   } else {
     ctx.beginPath(); ctx.arc(o.x, o.y, rr, 0, Math.PI * 2); ctx.stroke();
   }
-  if (n > 1) text(String(n), o.x + rr + 0.12, o.y - rr, 0.2, NUM, '#5fd4ff');
   ctx.lineCap = 'butt';
 }
 
