@@ -3583,7 +3583,6 @@ function draw(time) {
     if (it.kind !== 'zapH') bolt(it.c + 0.5, 0, it.c + 0.5, FLOOR, 22, 0.07, a, 0.025, rnd2);
   }
 
-  drawPrinter(time, mode === 'run', 'back');
   // blocks
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   for (const b of S.blocks) drawBlock(b, time);
@@ -3592,7 +3591,7 @@ function draw(time) {
   for (const it of S.items) drawItem(it, time);
   drawTendrils(time);
   drawMoon(time);
-  drawPrinter(time, mode === 'run', 'front');
+  drawPrinter(time, mode === 'run');   // the whole printer sits in front of the blocks beside it
   for (const bn of beans) drawBeanShape(bn.x, bn.y, 1.4, bn.rot);
   drawGoldEgg();
   drawChain(time);
@@ -4498,6 +4497,17 @@ function frame(t) {
 }
 
 if (!load()) newGame();
+// testing: add ?moon, ?beanstalk, ?fever or ?printer to the address to start that scene straight away,
+// or ?spore, ?penguins or ?cat for those. Only these fixed names are recognised; nothing from the address is shown.
+{
+  const want = k => new RegExp('[?&]' + k + '(?:[=&]|$)').test(location.search);
+  if (mode === 'aim') {
+    for (const k of ['moon', 'beanstalk', 'fever', 'printer']) if (want(k) && !S.scene && !S.fever) { rebuildMap(); startScene(k); save(); }
+    if (want('spore') && S.blocks.length && !S.blocks.some(b => b.spore) && !S.chain) { const b = S.blocks[0]; delete b.bomb; delete b.bv; delete b.robot; delete b.cat; delete b.penguin; delete b.seed; b.shape = 'sq'; delete b.o; delete b.poly; b.spore = true; save(); }
+    if (want('penguins') && !S.peng && !S.cat) { spawnPenguins({ c: 3, r: 2 }); save(); }
+    if (want('cat') && !S.cat && !S.peng) { spawnCat({ c: 3, r: 2 }); save(); }
+  }
+}
 rebuildMap();
 resize();
 updateHud();
