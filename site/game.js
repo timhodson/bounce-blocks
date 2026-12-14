@@ -2705,7 +2705,8 @@ function drawPrinter(time, live = mode === 'run', layer = 'both') {
 
 // ---------- ice scene ----------
 // Ice cubes arrive in the new rows for the first 6 turns. They have numbers like any other block. One
-// with nothing under it falls straight away until it lands. Cubes in the pile at the bottom don't slide.
+// with nothing under it falls straight away until it lands. Cubes in the pile at the bottom don't slide,
+// but a stack in it more than 3 high topples into an empty space beside it.
 // While balls are flying they melt and get slippery: now and then a cube slides sideways into a space
 // beside it with no block in it (bonuses and modifiers don't get in its way and are left where they are), and if it slides over a gap it drops until it lands on something. Cubes that land
 // sit at an angle; on the bottom row, or on another cube there, they join the pile and no longer move
@@ -2792,6 +2793,25 @@ function settleIce(b) {
   if (now && !k.settled) { k.tilt = (chance(0.5) ? -1 : 1) * (0.2 + Math.random() * 0.5); k.lean = Math.random() * 2 - 1; }
   k.settled = now;
 }
+// A stack in the pile more than ICE_STACK cubes high, with an empty space beside its top cube, topples:
+// the top cube tips into that space and falls until it lands, so the pile spreads out rather than
+// growing tall and thin. Where cubes end up is worked out at once (and so is any knock-on toppling);
+// the slide and fall are only shown.
+const ICE_STACK = 3;
+function toppleIce() {
+  for (let guard = 0; guard < 50; guard++) {
+    const top = S.blocks.filter(b => b.ice && ROWS - b.r > ICE_STACK && inPile(b)).sort((x, y) => x.r - y.r)[0];
+    if (!top) return;
+    // to the side where it lands lower; if both are the same, one or the other by the cube's id
+    const land = d => { if (!iceFree(top.c + d, top.r)) return -1; let r = top.r; while (iceFree(top.c + d, r + 1)) r++; return r; };
+    const L = land(-1), Rt = land(1);
+    if (L < 0 && Rt < 0) return;   // hemmed in on both sides: it stays
+    const d = L > Rt ? -1 : Rt > L ? 1 : (top.id % 2 ? 1 : -1), r = Math.max(L, Rt), k = top.ice;
+    k.dx = (k.dx || 0) - d; k.dy = (k.dy || 0) - (r - top.r); k.vy = 0; k.fell = true; k.settled = false;
+    moveIce(top, top.c + d, r); settleIce(top);
+    Sound.play('iceSlide');
+  }
+}
 // part of the pile at the bottom: on the bottom row, or on a cube that is
 function inPile(b) {
   for (let r = b.r; r < ROWS - 1; r++) { const u = blockAt(b.c, r + 1); if (!u || !u.ice) return false; }
@@ -2808,7 +2828,7 @@ function iceTick(dt) {
       k.dx = Math.sign(k.dx) * Math.max(0, Math.abs(k.dx) - dt / ICE_SLIDE_T);
       if (!k.dx && iceFree(b.c, b.r + 1)) {   // slid over a gap: it drops
         moveIce(b, b.c, b.r + 1); k.dy = -1; k.vy = 0; k.fell = true;
-      } else if (!k.dx) { settleIce(b); Sound.play('iceLand'); }
+      } else if (!k.dx && !k.dy) { settleIce(b); Sound.play('iceLand'); }
     } else if (k.dy) {   // dropping
       k.vy = (k.vy || 0) + 22 * dt;
       k.dy = Math.min(0, k.dy + k.vy * dt);
@@ -2831,6 +2851,7 @@ function iceTick(dt) {
     easeIce(b, dt);
     b.poly = icePoly(b);
   }
+  toppleIce();
 }
 // a cube eases to its size and angle: in the fixed step while balls fly (its shape is part of the
 // physics), every frame otherwise
@@ -2842,7 +2863,7 @@ function easeIce(b, dt) {
   if (nh !== k.hs || na !== k.a) { k.hs = nh; k.a = na; b.poly = icePoly(b); }
 }
 // the moment a shot is fired every cube takes its final shape, so a shot plays the same however soon it's fired
-function snapIce() { for (const b of S.blocks) if (b.ice) { b.ice.dy = 0; b.ice.vy = 0; [b.ice.hs, b.ice.a] = iceTarget(b); b.poly = icePoly(b); } }
+function snapIce() { toppleIce(); for (const b of S.blocks) if (b.ice) { b.ice.dx = 0; b.ice.dy = 0; b.ice.vy = 0; [b.ice.hs, b.ice.a] = iceTarget(b); b.poly = icePoly(b); } }
 // every frame: cubes drip as they melt
 function updateIce(dt) {
   if (!S.blocks) return;
@@ -2850,7 +2871,8 @@ function updateIce(dt) {
     const k = b.ice; if (!k) continue;
     if (mode !== 'run') {
       easeIce(b, dt);
-      if (k.dy < 0) {   // a new cube falling into place
+      if (k.dx) { k.dx = Math.sign(k.dx) * Math.max(0, Math.abs(k.dx) - dt / ICE_SLIDE_T); b.poly = icePoly(b); }   // tipping off a stack
+      else if (k.dy < 0) {   // a cube falling into place
         k.vy = (k.vy || 0) + 22 * dt; k.dy = Math.min(0, k.dy + k.vy * dt);
         if (!k.dy) {   // landing puff: its own random numbers, since it happens between shots
           k.vy = 0; b.squash = 0.2; Sound.play('iceLand');
@@ -2921,6 +2943,7 @@ function iceTurn() {
     settleIce(b);
   }
   if (!freezeNext) { sc.turns--; addIceRow(); }
+  toppleIce();
   if (sc.turns <= 0) meltIce();
   else checkIceBonus();
 }
