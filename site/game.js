@@ -2730,7 +2730,7 @@ function addIceRow() {
   const sc = iceScene(); if (!sc || sc.rows <= 0) return;
   sc.rows--;
   const hp = Math.max(1, Math.round(S.level * 0.7));
-  let n = 2 + rnd(2);
+  let n = 3 + rnd(2);   // 3 or 4 a row
   const free = [...Array(COLS).keys()].filter(c => !blockAt(c, 0) && !S.blocks.some(b => b.c === c && b.r === 0) && !S.items.some(it => it.c === c && it.r === 0)).sort(() => Math.random() - 0.5);
   const cube = c => ({ id: S.nextId++, c, r: 0, hp, shape: 'sq', ice: { age: 0, cd: 0.4 + Math.random() * 1.5, moves: 0 } });
   while (n > 0 && free.length) { S.blocks.push(cube(free.pop())); n--; sc.made++; }
