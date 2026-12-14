@@ -8,7 +8,7 @@ const R = 0.13;               // ball radius
 const SPEED = 16;             // cells per second
 const TICK = 1 / 120;         // physics step
 const LAUNCH_GAP = 0.075;     // seconds between balls
-const MAX_STREAM = 5;         // the whole stream leaves the cannon within this many seconds: big shots fire faster
+const MAX_STREAM = 10;        // the whole stream leaves the cannon within this many seconds: big shots fire faster
 const TAIL_FROM = 20, TAIL_SHARE = 0.1, TAIL_MAX = 3;   // shots of 20+ balls: once 10% or fewer are left, ramp up to 3x
 const M = 0.04;               // gap around each block
 const ITEM_R = 0.3;           // trigger radius of specials
