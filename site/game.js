@@ -12,6 +12,7 @@ const MAX_STREAM = 10;        // the whole stream leaves the cannon within this 
 const TAIL_FROM = 20, TAIL_SHARE = 0.1, TAIL_MAX = 3;   // shots of 20+ balls: once 10% or fewer are left, ramp up to 3x
 const M = 0.04;               // gap around each block
 const ITEM_R = 0.3;           // trigger radius of specials
+const SPLIT_MIN = 15 * Math.PI / 180;   // a splitter sends its two balls at least this far apart from vertical
 const strip = (k, v) => (k === 'poly' || k === 'flash' || k === 'squash') ? undefined : v;
 const SAVE_KEY = 'bounceblocks.save.v1';
 const BEST_KEY = 'bounceblocks.best.v1';
@@ -788,12 +789,19 @@ function triggerItem(it, ball) {
       // each ball can take lives from a given ring once, or a straight up-and-down ball would never stop
       if ((ball.rings ||= []).includes(it.id)) break;
       ball.rings.push(it.id); it.used = true; ball.lives += 2; break;
-    case 'split':
-      if (ball.clone || balls.length > 400) break;
+    case 'split': {
+      if (ball.clone) break;
       it.used = true;
+      // too many balls out already: make this one hit twice as hard instead of adding another
+      if (balls.length > 400) { ball.power = Math.min(8, ball.power * 2); burst(cx, cy, '#b9a8ff', 6); break; }
+      // the two balls mirror each other left-right, at least SPLIT_MIN either side of straight up or
+      // down, so a near-vertical ball still visibly splits
+      const sp = Math.hypot(ball.vx, ball.vy), sx = Math.sin(SPLIT_MIN) * sp;
+      if (Math.abs(ball.vx) < sx) { ball.vx = (ball.vx < 0 ? -1 : 1) * sx; ball.vy = (ball.vy < 0 ? -1 : 1) * Math.cos(SPLIT_MIN) * sp; }
       balls.push({ x: ball.x, y: ball.y, vx: -ball.vx, vy: ball.vy, power: ball.power, lives: ball.lives,
         clone: true, inside: new Set([it.id]) });
       break;
+    }
     case 'freeze':
       // stored for later (up to FREEZE_MAX); with a full store it freezes the next turn straight away
       removeItem(it); burst(cx, cy, '#9ad7ff', 14);
