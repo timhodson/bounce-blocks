@@ -178,8 +178,9 @@ function spawnRow() {
     else if (L >= 12 && !S.cat && !S.peng && !S.blocks.some(x => x.cat || x.penguin) && chance(0.01)) { b.penguin = true; }
     S.blocks.push(b);
   }
+  maybeBridge(L);
   // spore block: buds into a colony the first time it is hit
-  const fresh = S.blocks.filter(b => b.r === 0);
+  const fresh = S.blocks.filter(b => b.r === 0 && !b.bridge);
   if (L >= 12 && !S.chain && !S.blocks.some(b => b.spore) && fresh.length && chance(0.05)) {
     const b = fresh[rnd(fresh.length)];
     delete b.bomb; delete b.bv; delete b.robot; delete b.cat; delete b.penguin; delete b.seed; b.shape = 'sq'; delete b.o; delete b.poly; b.spore = true;
@@ -511,7 +512,7 @@ function load() {
 // ---------- geometry ----------
 function blockPoly(b) {
   if (b.ice) return icePoly(b);
-  const x0 = b.c + M, x1 = b.c + 1 - M, y0 = b.r + M, y1 = b.r + 1 - M;
+  const x0 = b.c + M, x1 = b.c + (b.bridge ? 2 : 1) - M, y0 = b.r + M, y1 = b.r + 1 - M;
   if (b.shape !== 'tri') return [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
   switch (b.o) {
     case 0: return [[x0, y0], [x1, y1], [x0, y1]]; // right angle bottom-left
@@ -548,7 +549,7 @@ function collide(px, py, pts) {
 let cellMap = new Map();
 function rebuildMap() {
   cellMap = new Map();
-  for (const b of S.blocks) { b.poly = blockPoly(b); cellMap.set(b.r * COLS + b.c, b); }
+  for (const b of S.blocks) { b.poly = blockPoly(b); cellMap.set(b.r * COLS + b.c, b); if (b.bridge) cellMap.set(b.r * COLS + b.c + 1, b); }
 }
 function blockAt(c, r) { return (c < 0 || c >= COLS || r < 0) ? null : cellMap.get(r * COLS + c) || null; }
 
@@ -559,8 +560,10 @@ function findHit(x, y, vy = 0) {
   for (let r = r0 - 1; r <= r0 + 1; r++) for (let c = c0 - 1; c <= c0 + 1; c++) {
     const b = blockAt(c, r);
     if (!b || b.ice) continue;
+    // a bridge only stands in the way at its two ends: under (and over) the span is open
+    if (b.bridge && x > b.c + M && x < b.c + 2 - M) continue;
     const h = collide(x, y, b.poly);
-    if (h && (!best || h.pen > best.pen)) { best = h; best.b = b; }
+    if (h && (!best || h.pen > best.pen)) { best = h; best.b = b; if (b.bridge) best.side = Math.abs(h.nx) > 0.6; }
   }
   // ice cubes can be part-way between cells, so they are checked on their own
   if (iceScene()) for (const b of S.blocks) {
@@ -598,8 +601,9 @@ function fixAngle(o) {
 }
 
 // ---------- effects on blocks ----------
-function damage(b, amt, goo) {
+function damage(b, amt, goo, side) {
   if (!S.blocks.includes(b)) return;
+  if (b.bridge && !side) return;   // a bridge only counts a ball hitting one of its ends
   if (b.spore === true) sporeBud(b);
   else if (!goo && b.goo && S.chain && b.goo === S.chain.id) gooPulse(b, amt);
   st('damage', Math.min(amt, Math.max(0, b.hp)));
@@ -612,6 +616,7 @@ function destroy(b) {
   if (i < 0) return;
   S.blocks.splice(i, 1);
   cellMap.delete(b.r * COLS + b.c);
+  if (b.bridge) { cellMap.delete(b.r * COLS + b.c + 1); bridgeFall(b); }
   st('blocks'); shotBlocks++; if (b.bomb) st('bombs');
   if (b.robot) spawnRobot(b);
   if (b.cat) spawnCat(b);
@@ -620,7 +625,7 @@ function destroy(b) {
   if (b.leaf) { st('leaves'); burst(b.c + 0.5, b.r + 0.5, '#7be05a', 10); checkGoldenEgg(); }
   if (b.goo && S.chain && b.goo === S.chain.id) colonyLoss(b);
   if (S.blocks.length === 0 && mode === 'run' && !clearedThisTurn) boardCleared();
-  burst(b.c + 0.5, b.r + 0.5, b.bomb ? '#ffb347' : b.ice ? '#bfe9ff' : colorFor(b), b.bomb ? 26 : 12);
+  burst(b.c + (b.bridge ? 1 : 0.5), b.r + 0.5, b.bomb ? '#ffb347' : b.ice ? '#bfe9ff' : colorFor(b), b.bomb ? 26 : 12);
   Sound.play(b.bomb ? 'bomb' : b.ice ? 'iceBreak' : 'pop');
   if (b.ice) iceGone(b);
   maybeReveal(b);
@@ -660,7 +665,7 @@ function colonyMembers() {
 function sporeBud(b) {
   b.spore = 'budded';
   const rows = {};
-  for (const o of S.blocks) if (o !== b && !o.goo && !o.spore && !o.leaf && !o.ice) (rows[o.r] ||= []).push(o);
+  for (const o of S.blocks) if (o !== b && !o.goo && !o.spore && !o.leaf && !o.ice && !o.bridge) (rows[o.r] ||= []).push(o);
   const keys = Object.keys(rows).sort(() => Math.random() - 0.5), pick = [];
   for (const k of keys) rows[k].sort(() => Math.random() - 0.5);
   // one from each row in turn, so the colony spreads up and down the board
@@ -708,7 +713,7 @@ function chainReaction(b) {
   const x = b.c + 0.5, y = b.r + 0.5;
   burst(x, y, GOO, 30);
   // globs land on the blocks within two cells and take a fifth off each one's number
-  const near = S.blocks.filter(o => Math.hypot(o.c + 0.5 - x, o.r + 0.5 - y) <= 2.3).sort(() => Math.random() - 0.5);
+  const near = S.blocks.filter(o => !o.bridge && Math.hypot(o.c + 0.5 - x, o.r + 0.5 - y) <= 2.3).sort(() => Math.random() - 0.5);
   chainFx.push({ x, y, splash: near, left: near.length, t: 0.12, last: null, arcs: [] });
 }
 // one jump: arc to the nearest live block (not the one just hit) and damage it
@@ -726,7 +731,7 @@ function chainJump(fx) {
   }
   let best = null, bd = 1e9;
   for (const o of S.blocks) {
-    if (o === fx.last) continue;
+    if (o === fx.last || o.bridge) continue;
     const d = Math.hypot(o.c + 0.5 - fx.x, o.r + 0.5 - fx.y);
     if (d < bd) { bd = d; best = o; }
   }
@@ -755,7 +760,7 @@ function resolveChainFx() {
 }
 function areaBlocks(c, r) {
   const out = [];
-  for (let y = r - 1; y <= r + 1; y++) for (let x = c - 1; x <= c + 1; x++) { const b = blockAt(x, y); if (b) out.push(b); }
+  for (let y = r - 1; y <= r + 1; y++) for (let x = c - 1; x <= c + 1; x++) { const b = blockAt(x, y); if (b && !b.bridge) out.push(b); }
   return out;
 }
 
@@ -780,8 +785,8 @@ function triggerItem(it, ball) {
     case 'zapH': case 'zapV': case 'zapX': {
       it.used = true;
       const hits = [];
-      if (it.kind !== 'zapV') { strike(true, it.r); for (const b of S.blocks) if (b.r === it.r) hits.push(b); }
-      if (it.kind !== 'zapH') { strike(false, it.c); for (const b of S.blocks) if (b.c === it.c && !hits.includes(b)) hits.push(b); }
+      if (it.kind !== 'zapV') { strike(true, it.r); for (const b of S.blocks) if (b.r === it.r && !b.bridge) hits.push(b); }
+      if (it.kind !== 'zapH') { strike(false, it.c); for (const b of S.blocks) if (b.c === it.c && !b.bridge && !hits.includes(b)) hits.push(b); }
       st('zaps');
       for (const b of hits) { burst(b.c + 0.5, b.r + 0.5, '#9be7ff', 4); damage(b, ball.power); }
       break;
@@ -901,12 +906,12 @@ function robotTarget(rb) {
   const near = [];
   for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) {
     if (!dr && !dc) continue;
-    const b = blockAt(rb.c + dc, rb.r + dr); if (b) near.push(b);
+    const b = blockAt(rb.c + dc, rb.r + dr); if (b && !b.bridge) near.push(b);   // robots can't hurt bridges
   }
   if (near.length) { const b = near[rnd(near.length)]; return [b.c, b.r]; }
-  if (blockAt(rb.c, rb.r)) return [rb.c, rb.r];           // nothing next door: stomp again
+  if (blockAt(rb.c, rb.r) && !blockAt(rb.c, rb.r).bridge) return [rb.c, rb.r];   // nothing next door: stomp again
   let best = null, bd = Infinity;                           // walk towards the nearest block
-  for (const b of S.blocks) { const d = Math.hypot(b.c - rb.c, b.r - rb.r); if (d < bd) { bd = d; best = b; } }
+  for (const b of S.blocks) { if (b.bridge) continue; const d = Math.hypot(b.c - rb.c, b.r - rb.r); if (d < bd) { bd = d; best = b; } }
   if (!best) return null;
   return [rb.c + Math.sign(best.c - rb.c), rb.r + Math.sign(best.r - rb.r)];
 }
@@ -1174,7 +1179,7 @@ function streamKind(i, total) {
 // the missile goes for the most dangerous block: the lowest one, nearest the launcher
 function missileTarget(o) {
   let best = null, bs = -Infinity;
-  for (const b of S.blocks) { const sc = b.r * 10 - Math.abs(b.c + 0.5 - o.x); if (sc > bs) { bs = sc; best = b; } }
+  for (const b of S.blocks) { if (b.bridge) continue; const sc = b.r * 10 - Math.abs(b.c + 0.5 - o.x); if (sc > bs) { bs = sc; best = b; } }
   return best;
 }
 function steerMissile(o, h) {
@@ -1184,7 +1189,7 @@ function steerMissile(o, h) {
   // switch to the nearest other one; as a last resort, blow up the nearest block outright.
   if (o.target && o.chase > 1.2) {
     let best = null, bd = Infinity;
-    for (const b of S.blocks) { if (b === o.target) continue; const d = Math.hypot(b.c + 0.5 - o.x, b.r + 0.5 - o.y); if (d < bd) { bd = d; best = b; } }
+    for (const b of S.blocks) { if (b === o.target || b.bridge) continue; const d = Math.hypot(b.c + 0.5 - o.x, b.r + 0.5 - o.y); if (d < bd) { bd = d; best = b; } }
     if (best) { o.target = best; o.chase = 0; }
   }
   if (o.age > 3.5 && o.target) { missileBlast(o, o.target); return; }
@@ -1196,7 +1201,7 @@ function steerMissile(o, h) {
   o.vx = Math.cos(a) * sp; o.vy = Math.sin(a) * sp;
   if (Math.random() < 0.08) parts.push({ x: o.x - o.vx * 0.02, y: o.y - o.vy * 0.02, vx: (Math.random() - 0.5) * 0.4, vy: (Math.random() - 0.5) * 0.4, t: 0.5, color: 'rgba(210,210,225,0.6)' });
 }
-function missileBlast(o, b) {
+function missileBlast(o, b, side) {
   o.dead = true;
   Sound.play('missile');
   shake = Math.max(shake, 0.18);
@@ -1204,9 +1209,31 @@ function missileBlast(o, b) {
   // takes out the block it hits; the blocks either side take a light knock
   flashes.push({ c: b.c - 1, r: b.r + 0.1, w: 3, h: 0.8, color: '255,90,90', t: 0.25 });
   burst(b.c + 0.5, b.r + 0.5, '#ff5a5a', 22); burst(b.c + 0.5, b.r + 0.5, '#fff', 10);
-  const side = [blockAt(b.c - 1, b.r), blockAt(b.c + 1, b.r)].filter(Boolean);
-  damage(b, b.hp);
-  for (const n of side) damage(n, Math.max(1, Math.ceil(L / 4)));
+  const next = [blockAt(b.c - 1, b.r), blockAt(b.c + (b.bridge ? 2 : 1), b.r)].filter(Boolean);
+  damage(b, b.hp, false, side);
+  for (const n of next) damage(n, Math.max(1, Math.ceil(L / 4)));
+}
+
+// ---------- bridges ----------
+// A bridge spans two cells. Balls pass under the arch (and over the deck): only a ball that hits
+// one of its two ends counts, so it has to be worn down from the side. Bombs, lightning, goo,
+// robots, halvers and doublers leave it alone. Two looks: Venice's stone Rialto and Cambridge's
+// wooden Mathematical Bridge.
+const BRIDGE_FROM = 8, BRIDGE_MAX = 2;
+function maybeBridge(L) {
+  if (L < BRIDGE_FROM || S.scene || S.fever || S.blocks.filter(b => b.bridge).length >= BRIDGE_MAX || !chance(0.07)) return;
+  const plain = b => b.r === 0 && b.shape === 'sq' && !b.bomb && !b.robot && !b.cat && !b.penguin && !b.bridge;
+  const fresh = S.blocks.filter(plain), lefts = fresh.filter(a => fresh.some(o => o.c === a.c + 1));
+  if (!lefts.length) return;
+  const a = lefts[rnd(lefts.length)], o = fresh.find(x => x.c === a.c + 1);
+  S.blocks.splice(S.blocks.indexOf(o), 1);
+  a.bridge = chance(0.5) ? 'rialto' : 'math';
+  a.hp = Math.max(a.hp, o.hp);
+}
+function bridgeFall(b) {
+  const stone = b.bridge === 'rialto' ? ['#f4ecd8', '#cdbd98', '#9c8a66'] : ['#a07850', '#6e4f33', '#c9a06a'];
+  for (let i = 0; i < 3; i++) burst(b.c + 0.35 + i * 0.65, b.r + 0.55, stone[i], 10);
+  shake = Math.max(shake, 0.12);
 }
 
 // ---------- scenes ----------
@@ -1581,7 +1608,7 @@ function startMoon() {
   // whatever sits where the orb is heading gets shot out of the way by its death ray as it rolls in
   const lo = side > 0 ? c0 : c0 - 1;            // its edge pokes into a fourth column
   const inWay = (c, r) => c >= lo && c < lo + 4 && r >= r0 && r < r0 + 3;
-  const targets = S.blocks.filter(b => inWay(b.c, b.r));
+  const targets = S.blocks.filter(b => inWay(b.c, b.r) || (b.bridge && inWay(b.c + 1, b.r)));
   S.items = S.items.filter(it => !inWay(it.c, it.r));
   for (const rb of S.robots || []) if (inWay(rb.c, rb.r)) rb.c = side > 0 ? lo + 4 : lo - 1;
   rebuildMap();
@@ -2526,7 +2553,7 @@ function startPrinter() {
   rebuildMap();
   // whatever is in the way is knocked aside by the landing
   const inWay = (c, r) => c >= PR_C0 && c < PR_C1 && r <= PR_BED;
-  for (const b of S.blocks.filter(b => inWay(b.c, b.r))) { burst(b.c + 0.5, b.r + 0.5, colorFor(b), 10); S.blocks.splice(S.blocks.indexOf(b), 1); }
+  for (const b of S.blocks.filter(b => inWay(b.c, b.r) || (b.bridge && inWay(b.c + 1, b.r)))) { burst(b.c + 0.5, b.r + 0.5, colorFor(b), 10); S.blocks.splice(S.blocks.indexOf(b), 1); }
   S.items = S.items.filter(it => !inWay(it.c, it.r));
   S.robots = (S.robots || []).filter(rb => !inWay(rb.c, rb.r));
   if (S.chain && !colonyMembers().length) S.chain = null;
@@ -2959,9 +2986,11 @@ function shiftBlocks() {
       if (!(b.r + 1 >= ROWS || (under && under.ice && under.r === b.r + 1 && under.ice.stay))) b.r++;
       else b.ice.stay = true;
     } else b.r++;
-    const key = b.r * COLS + b.c, there = taken.get(key);
-    if (there && there.ice) crushed.push(there);
-    taken.set(key, b);
+    for (let c = b.c; c <= b.c + (b.bridge ? 1 : 0); c++) {
+      const key = b.r * COLS + c, there = taken.get(key);
+      if (there && there.ice) crushed.push(there);
+      taken.set(key, b);
+    }
   }
   for (const b of S.blocks) if (b.ice) delete b.ice.stay;
   for (const b of crushed) {
@@ -3742,11 +3771,12 @@ function stepBall(o, h) {
         o.color = '#ffb347'; if (o.rocket) Sound.play('rocketHit'); else Sound.play('hit', 0.6); printHit(o.power); continue;
       }
       if (!hit.b) { Sound.play('hit', 0.9); continue; }   // a fever ledge: just bounce
-      if (o.missile) { missileBlast(o, hit.b); return; }
+      if (o.missile) { missileBlast(o, hit.b, hit.side); return; }
       if (o.rocket) burst(o.x, o.y, '#ffb347', 5);
-      o.color = hit.b.bomb ? '#ffb347' : hit.b.leaf ? '#9cf07a' : hit.b.ice ? '#bfe9ff' : (([h, , l]) => `hsl(${h},90%,${Math.min(78, l + 22)}%)`)(blockTone(hit.b));
+      o.color = hit.b.bridge ? (hit.side ? '#ffe7a8' : o.color) : hit.b.bomb ? '#ffb347' : hit.b.leaf ? '#9cf07a' : hit.b.ice ? '#bfe9ff' : (([h, , l]) => `hsl(${h},90%,${Math.min(78, l + 22)}%)`)(blockTone(hit.b));
       if (o.rocket) Sound.play('rocketHit'); else if (hit.b.ice) Sound.play('iceHit'); else Sound.play('hit', 1 - Math.min(1, hit.b.hp / Math.max(2, S.level * 2)));
-      damage(hit.b, o.power);
+      if (hit.b.bridge && hit.side) burst(o.x, o.y, '#f3e6c8', 3);
+      damage(hit.b, o.power, false, hit.side);
     }
   }
   if (flamCollide(o)) return;
@@ -3876,8 +3906,154 @@ function drawBlockBody(b, p) {
   }
 }
 
+// The two ends are the only part a ball can hurt, so they carry the strength colour; the span
+// between keeps its own stone or timber colours.
+function drawBridgeEnd(b, x, y0, y1, w) {
+  const [h, sat, l0] = blockTone(b), l = l0 + (b.flash > 0 ? 18 : 0);
+  const g = ctx.createLinearGradient(x, 0, x + w, 0);
+  g.addColorStop(0, `hsl(${h},${sat}%,${Math.min(85, l + 12)}%)`); g.addColorStop(1, `hsl(${h},${sat}%,${Math.max(8, l - 10)}%)`);
+  ctx.fillStyle = g; ctx.fillRect(x, y0, w, y1 - y0);
+  ctx.strokeStyle = `hsl(${h},${sat}%,${Math.min(90, l + 28)}%)`; ctx.lineWidth = 0.035; ctx.strokeRect(x, y0, w, y1 - y0);
+  // coursed stones
+  ctx.strokeStyle = 'rgba(0,0,0,0.25)'; ctx.lineWidth = 0.018;
+  ctx.beginPath();
+  for (let y = y0 + 0.14, k = 0; y < y1 - 0.02; y += 0.14, k++) {
+    ctx.moveTo(x, y); ctx.lineTo(x + w, y);
+    const jx = x + w * (k % 2 ? 0.35 : 0.65); ctx.moveTo(jx, y); ctx.lineTo(jx, Math.min(y1, y + 0.14));
+  }
+  ctx.stroke();
+}
+function drawBridge(b, time) {
+  const X0 = b.c + M, X1 = b.c + 2 - M, Y0 = b.r + M, Y1 = b.r + 1 - M, cx = (X0 + X1) / 2, PW = 0.2;
+  const fl = b.flash > 0 ? 1 : 0;
+  ctx.save();
+  ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+  if (b.bridge === 'math') drawMathBridge(X0, X1, Y0, Y1, cx, PW, fl);
+  else drawRialto(X0, X1, Y0, Y1, cx, PW, fl);
+  const deckY = b.bridge === 'math' ? Y0 + 0.52 : Y0 + 0.47;
+  drawBridgeEnd(b, X0, deckY, Y1, PW);
+  drawBridgeEnd(b, X1 - PW, deckY, Y1, PW);
+  ctx.restore();
+  // the number sits under the arch
+  const s = String(b.hp), sz = s.length > 3 ? 0.22 : 0.27, ty = Y1 - 0.2;
+  text(s, cx + 0.015, ty + 0.025, sz, NUM, 'rgba(0,0,0,0.5)');
+  text(s, cx, ty, sz, NUM, '#fff');
+}
+// Rialto: one white stone arch under a humped deck, with a covered arcade of shops either side
+// of a central portico.
+function drawRialto(X0, X1, Y0, Y1, cx, PW, fl) {
+  const hw = (X1 - X0) / 2, deck = x => Y0 + 0.47 - 0.11 * (1 - ((x - cx) / hw) ** 2);   // top of the deck: a gentle hump
+  const archW = hw - PW - 0.02, archH = 0.44;
+  const stone = fl ? ['#fffaf0', '#eadfc4'] : ['#f2e9d4', '#c8b78f'];
+  // the body: deck down to the water, with the arch cut out of it
+  ctx.beginPath();
+  ctx.moveTo(X0, Y1); ctx.lineTo(X0, deck(X0));
+  for (let i = 1; i <= 16; i++) { const x = X0 + (X1 - X0) * i / 16; ctx.lineTo(x, deck(x)); }
+  ctx.lineTo(X1, Y1); ctx.lineTo(cx + archW, Y1);
+  ctx.ellipse(cx, Y1, archW, archH, 0, 0, Math.PI, true);
+  ctx.closePath();
+  const g = ctx.createLinearGradient(0, Y0 + 0.3, 0, Y1);
+  g.addColorStop(0, stone[0]); g.addColorStop(1, stone[1]);
+  ctx.fillStyle = g; ctx.fill();
+  ctx.strokeStyle = '#8f7d5a'; ctx.lineWidth = 0.025; ctx.stroke();
+  // the arch ring: a band of wedge stones round the opening
+  ctx.strokeStyle = 'rgba(120,100,65,0.75)'; ctx.lineWidth = 0.018;
+  ctx.beginPath(); ctx.ellipse(cx, Y1, archW + 0.07, archH + 0.07, 0, Math.PI, 0); ctx.stroke();
+  ctx.beginPath();
+  for (let i = 1; i < 11; i++) {
+    const a = Math.PI + Math.PI * i / 11, ca = Math.cos(a), sa = Math.sin(a);
+    ctx.moveTo(cx + ca * archW, Y1 + sa * archH); ctx.lineTo(cx + ca * (archW + 0.07), Y1 + sa * (archH + 0.07));
+  }
+  ctx.stroke();
+  // keystone
+  ctx.fillStyle = stone[0]; ctx.fillRect(cx - 0.035, Y1 - archH - 0.08, 0.07, 0.09);
+  ctx.strokeStyle = '#8f7d5a'; ctx.lineWidth = 0.015; ctx.strokeRect(cx - 0.035, Y1 - archH - 0.08, 0.07, 0.09);
+  // balustrade along the deck edge
+  ctx.strokeStyle = 'rgba(110,90,60,0.6)'; ctx.lineWidth = 0.014;
+  ctx.beginPath();
+  for (let x = X0 + PW + 0.04; x < X1 - PW - 0.02; x += 0.055) { const y = deck(x) + 0.02; ctx.moveTo(x, y); ctx.lineTo(x, y + 0.05); }
+  ctx.moveTo(X0 + PW, deck(X0 + PW) + 0.075);
+  for (let i = 1; i <= 10; i++) { const x = X0 + PW + (X1 - X0 - 2 * PW) * i / 10; ctx.lineTo(x, deck(x) + 0.075); }
+  ctx.stroke();
+  // the two arcades of shops, stepping up the hump, under grey lead roofs
+  for (const dir of [-1, 1]) {
+    const xa = cx + dir * 0.19, xb = cx + dir * (hw - PW - 0.02), sh = 0.15;
+    const xs = [xa, xb].sort((p, q) => p - q), [l, r] = xs;
+    ctx.beginPath();
+    ctx.moveTo(l, deck(l)); ctx.lineTo(r, deck(r)); ctx.lineTo(r, deck(r) - sh); ctx.lineTo(l, deck(l) - sh); ctx.closePath();
+    ctx.fillStyle = fl ? '#fff6e0' : '#e6dbbf'; ctx.fill(); ctx.strokeStyle = '#8f7d5a'; ctx.lineWidth = 0.014; ctx.stroke();
+    // arched shop openings
+    ctx.fillStyle = '#3b2c22';
+    for (let k = 0; k < 4; k++) {
+      const x = l + (r - l) * (k + 0.5) / 4, y = deck(x);
+      ctx.beginPath(); ctx.moveTo(x - 0.035, y - 0.01); ctx.lineTo(x - 0.035, y - 0.08); ctx.arc(x, y - 0.08, 0.035, Math.PI, 0); ctx.lineTo(x + 0.035, y - 0.01); ctx.closePath(); ctx.fill();
+    }
+    // roof
+    ctx.beginPath();
+    ctx.moveTo(l - 0.02, deck(l) - sh); ctx.lineTo(r + 0.02, deck(r) - sh); ctx.lineTo(r - 0.03, deck(r) - sh - 0.06); ctx.lineTo(l + 0.03, deck(l) - sh - 0.06); ctx.closePath();
+    ctx.fillStyle = '#8b939e'; ctx.fill(); ctx.strokeStyle = '#59606b'; ctx.lineWidth = 0.012; ctx.stroke();
+  }
+  // central portico: a tall arch with a pediment on top
+  const py = deck(cx), pw = 0.17, ph = 0.3;
+  ctx.beginPath(); ctx.rect(cx - pw, py - ph, pw * 2, ph);
+  ctx.fillStyle = fl ? '#fffaf0' : '#efe5cc'; ctx.fill(); ctx.strokeStyle = '#8f7d5a'; ctx.lineWidth = 0.016; ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(cx - pw - 0.03, py - ph); ctx.lineTo(cx, Math.max(Y0 - 0.02, py - ph - 0.12)); ctx.lineTo(cx + pw + 0.03, py - ph); ctx.closePath();
+  ctx.fillStyle = '#d9ccad'; ctx.fill(); ctx.stroke();
+  ctx.fillStyle = '#3b2c22';
+  ctx.beginPath(); ctx.moveTo(cx - 0.07, py); ctx.lineTo(cx - 0.07, py - 0.15); ctx.arc(cx, py - 0.15, 0.07, Math.PI, 0); ctx.lineTo(cx + 0.07, py); ctx.closePath(); ctx.fill();
+}
+// Mathematical Bridge: an arch made only of straight timbers, laid as tangents and radials, with a
+// trussed handrail.
+function drawMathBridge(X0, X1, Y0, Y1, cx, PW, fl) {
+  const a = (X1 - X0) / 2 - PW + 0.03, yEnd = Y0 + 0.6, yTop = Y0 + 0.36, sag = yEnd - yTop;
+  const Ri = (a * a + sag * sag) / (2 * sag), cy = yTop + Ri, half = Math.asin(a / Ri);
+  const N = 7, ang = i => -Math.PI / 2 - half + 2 * half * i / N;
+  const pt = (r, i) => [cx + Math.cos(ang(i)) * r, cy + Math.sin(ang(i)) * r];
+  const Ro = Ri + 0.13, Rr = Ri + 0.4;
+  const wood = fl ? ['#e2c193', '#b08a5e', '#7a5a3a'] : ['#c39a68', '#8f6a44', '#5c4029'], dark = '#33231a';
+  const band = (r0, r1) => {
+    ctx.beginPath();
+    for (let i = 0; i <= N; i++) { const [x, y] = pt(r1, i); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }
+    for (let i = N; i >= 0; i--) { const [x, y] = pt(r0, i); ctx.lineTo(x, y); }
+    ctx.closePath();
+  };
+  // raking struts from the abutments up under the arch
+  ctx.strokeStyle = wood[2]; ctx.lineWidth = 0.045;
+  ctx.beginPath();
+  const [lx, ly] = pt(Ri, 1), [rx, ry] = pt(Ri, N - 1);
+  ctx.moveTo(lx, ly); ctx.lineTo(X0 + PW, Y1 - 0.12); ctx.moveTo(rx, ry); ctx.lineTo(X1 - PW, Y1 - 0.12); ctx.stroke();
+  // the truss between deck and handrail: a lattice of straight timbers, each a tangent to the arch,
+  // so they cross one another all the way along (the bridge's famous look)
+  ctx.strokeStyle = wood[1]; ctx.lineWidth = 0.032;
+  ctx.beginPath();
+  for (let i = 0; i < N; i++) {
+    const [ax, ay] = pt(Ro, i), [bx, by] = pt(Rr, i + 1), [cx2, cy2] = pt(Rr, i), [dx, dy] = pt(Ro, i + 1);
+    ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.moveTo(cx2, cy2); ctx.lineTo(dx, dy);
+  }
+  ctx.stroke();
+  ctx.strokeStyle = dark; ctx.lineWidth = 0.01; ctx.stroke();
+  // radial posts
+  ctx.strokeStyle = wood[0]; ctx.lineWidth = 0.03; ctx.beginPath();
+  for (let i = 0; i <= N; i++) { const [x0, y0] = pt(Ri, i), [x1, y1] = pt(Rr + 0.02, i); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); }
+  ctx.stroke();
+  // the arch itself: inner and outer chords of straight timbers, planked deck between
+  band(Ri, Ro);
+  const g = ctx.createLinearGradient(0, yTop, 0, yEnd + 0.1);
+  g.addColorStop(0, wood[0]); g.addColorStop(1, wood[1]);
+  ctx.fillStyle = g; ctx.fill(); ctx.strokeStyle = dark; ctx.lineWidth = 0.022; ctx.stroke();
+  ctx.strokeStyle = 'rgba(40,25,15,0.55)'; ctx.lineWidth = 0.014; ctx.beginPath();
+  for (let i = 1; i < N; i++) { const [x0, y0] = pt(Ri, i), [x1, y1] = pt(Ro, i); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); }
+  ctx.stroke();
+  // top handrail
+  ctx.beginPath();
+  for (let i = 0; i <= N; i++) { const [x, y] = pt(Rr, i); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }
+  ctx.strokeStyle = dark; ctx.lineWidth = 0.055; ctx.stroke();
+  ctx.strokeStyle = wood[0]; ctx.lineWidth = 0.032; ctx.stroke();
+}
+
 function drawBlock(b, time) {
   if (b.ice) { drawIce(b, time); return; }
+  if (b.bridge) { drawBridge(b, time); return; }
   const p = b.poly || blockPoly(b);
   ctx.beginPath(); ctx.moveTo(p[0][0], p[0][1]); for (let i = 1; i < p.length; i++) ctx.lineTo(p[i][0], p[i][1]); ctx.closePath();
   const sq = b.squash > 0 ? Math.sin(b.squash / 0.25 * Math.PI) * 0.12 : 0;
@@ -4005,7 +4181,7 @@ function draw(time) {
   // blocks
   pmark('blocks');
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  for (const b of S.blocks) if (!b.ice) drawBlock(b, time);
+  for (const b of S.blocks) if (!b.ice && !b.bridge) drawBlock(b, time);
   drawIceMelts();
 
   // items, then ice cubes, which slide over them
@@ -4085,6 +4261,11 @@ function draw(time) {
     ctx.drawImage(ballShade, o.x - R, o.y - R, R * 2, R * 2);
     if (o.lives > 0) drawLives(o);
   }
+
+  // bridges sit over the balls, which pass underneath
+  pmark('blocks');
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  for (const b of S.blocks) if (b.bridge) drawBlock(b, time);
 
   // launcher, aim
   pmark('launcher');
@@ -4862,6 +5043,8 @@ const HELP_ICONS = {
   zap: { ...helpItem('zapH'), tick: (w, t) => { w.items[0].kind = ['zapH', 'zapV', 'zapX'][Math.floor(t / 1500) % 3]; } },
   robot: helpBlock({ robot: 20 }), cat: helpBlock({ cat: true }), penguin: helpBlock({ penguin: true }), bomb: helpBlock({ bomb: 20, bv: 2 }), bean: helpBlock({ seed: true }),
   chain: helpBlock({ spore: true }),
+  bridge: { view: 2.1, origin: [-0.05, -0.55], setup: () => ({ blocks: [{ id: 7, c: 0, r: 0, hp: 20, shape: 'sq', bridge: 'rialto' }] }),
+    tick: (w, t) => { w.blocks[0].bridge = Math.floor(t / 2500) % 2 ? 'math' : 'rialto'; } },
   // an ice cube in the pile, tipping back and forth as it melts
   ice: { ...helpBlock({ ice: { age: 3, settled: true, tilt: 0.4, lean: 0 } }), tick: (w, t) => { const k = w.blocks[0].ice; k.age = 2 + 3 * (0.5 + 0.5 * Math.sin(t / 900)); k.tilt = 0.5 * Math.sin(t / 1300); k.hs = null; delete w.blocks[0].poly; } },
   orb: { view: 3.2, setup: () => ({ scene: { kind: 'moon', c0: 0.1 - MOON_IN, r0: 0.1, side: 1, slot: -Math.PI / 2, seed: 4242 } }) },
@@ -5048,6 +5231,8 @@ const TIPS = [
   { id: 'halve', help: 'halve', text: 'Halver: halves the blocks around it.', when: () => atItem(['halve']) },
   { id: 'freezeItem', help: 'freeze', text: 'Freeze: hit it to store a freeze you can use when things get tight.', when: () => atItem(['freeze']) },
   { id: 'pickup', help: 'rocket', text: 'A power-up! Hit it with a ball to collect it.', when: () => atItem(['rocketPU', 'missilePU', 'steerPU']) },
+  { id: 'bridge', help: 'bridge', text: 'Bridge: balls pass underneath it. Only hits on its two ends count, so come at it from the side.',
+    when: () => { const b = S.blocks.find(b => b.bridge); return b ? atBoard(b.c + 1, b.r + 0.5) : null; } },
   { id: 'bomb', help: 'bomb', text: 'Bomb block: blasts the blocks around it when destroyed.', when: () => atBlock(b => b.bomb) },
   { id: 'robot', help: 'robot', text: 'Robot block: break it and a robot stomps on blocks for you.', when: () => atBlock(b => b.robot) },
   { id: 'spore', help: 'chain', text: 'Spore block: hit it and goo links it to four other blocks.', when: () => atBlock(b => b.spore === true) },
