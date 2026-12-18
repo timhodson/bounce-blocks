@@ -3916,7 +3916,7 @@ function drawBlockBody(b, p) {
   sg.addColorStop(0, 'rgba(255,255,255,0.55)'); sg.addColorStop(1, 'rgba(255,255,255,0.05)');
   ctx.fillStyle = sg; ctx.beginPath(); ctx.ellipse(b.c + 0.5, b.r - 0.02, 0.62, 0.42, 0, 0, Math.PI * 2); ctx.fill();
   // soft shadow just inside the bottom edge
-  ctx.translate(0, 0.03); roundPoly(p, r);
+  ctx.translate(0, -0.03); roundPoly(p, r);
   ctx.lineWidth = 0.08; ctx.strokeStyle = `hsla(${h},${sat}%,${Math.max(0, l - 22)}%,0.6)`; ctx.stroke();
   ctx.restore();
   roundPoly(p, r); ctx.lineWidth = 0.03; ctx.strokeStyle = `hsla(${h},${sat}%,${Math.min(100, l + 30)}%,0.9)`; ctx.stroke();
