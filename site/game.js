@@ -536,8 +536,8 @@ function blockPoly(b) {
 function polyCentroid(p) {
   let x = 0, y = 0; for (const q of p) { x += q[0]; y += q[1]; } return [x / p.length, y / p.length];
 }
-// circle vs convex polygon: returns {nx, ny, pen} or null
-function collide(px, py, pts) {
+// circle of radius rad vs convex polygon: returns {nx, ny, pen} or null
+function collide(px, py, pts, rad = R) {
   const [cx, cy] = polyCentroid(pts);
   let inside = true, bestD = Infinity, qx = 0, qy = 0, minDepth = Infinity, enx = 0, eny = 0;
   for (let i = 0; i < pts.length; i++) {
@@ -553,9 +553,35 @@ function collide(px, py, pts) {
     const sx = a[0] + ex * t, sy = a[1] + ey * t, d = Math.hypot(px - sx, py - sy);
     if (d < bestD) { bestD = d; qx = sx; qy = sy; }
   }
-  if (inside) return { nx: enx, ny: eny, pen: R + minDepth };
-  if (bestD < R && bestD > 1e-9) return { nx: (px - qx) / bestD, ny: (py - qy) / bestD, pen: R - bestD };
+  if (inside) return { nx: enx, ny: eny, pen: rad + minDepth };
+  if (bestD < rad && bestD > 1e-9) return { nx: (px - qx) / bestD, ny: (py - qy) / bestD, pen: rad - bestD };
   return null;
+}
+
+// A convex polygon with each edge moved inwards by d.
+function insetPoly(p, d) {
+  const n = p.length, [cx, cy] = polyCentroid(p), lines = [];
+  for (let i = 0; i < n; i++) {
+    const a = p[i], b = p[(i + 1) % n], ex = b[0] - a[0], ey = b[1] - a[1], len = Math.hypot(ex, ey);
+    let nx = ey / len, ny = -ex / len;
+    if ((cx - a[0]) * nx + (cy - a[1]) * ny < 0) { nx = -nx; ny = -ny; }   // point the normal inwards
+    lines.push([a[0] + nx * d, a[1] + ny * d, ex, ey]);
+  }
+  return lines.map((B, i) => {
+    const A = lines[(i + n - 1) % n], t = ((B[0] - A[0]) * B[3] - (B[1] - A[1]) * B[2]) / (A[2] * B[3] - A[3] * B[2]);
+    return [A[0] + A[2] * t, A[1] + A[3] * t];
+  });
+}
+// Blocks are drawn with rounded corners (roundPoly), smaller on triangles so their points don't
+// shrink away. A polygon rounded by r is its core, inset by r, grown by r all round, so a ball hits
+// it when it comes within R + r of the core.
+const CANDY_R = 0.14, CANDY_R_TRI = 0.05;
+function candyRadius(p) { return p.length === 3 ? CANDY_R_TRI : CANDY_R; }
+const corePolys = new WeakMap();
+function coreOf(poly) {
+  let q = corePolys.get(poly);
+  if (!q) { q = insetPoly(poly, candyRadius(poly)); corePolys.set(poly, q); }
+  return q;
 }
 
 let cellMap = new Map();
@@ -574,7 +600,7 @@ function findHit(x, y, vy = 0) {
     if (!b || b.ice) continue;
     // a bridge only stands in the way at its two ends: under (and over) the span is open
     if (b.bridge && x > b.c + M && x < b.c + 2 - M) continue;
-    const h = collide(x, y, b.poly);
+    const h = b.bridge || b.leaf ? collide(x, y, b.poly) : collide(x, y, coreOf(b.poly), R + candyRadius(b.poly));
     if (h && (!best || h.pen > best.pen)) { best = h; best.b = b; if (b.bridge) best.side = Math.abs(h.nx) > 0.6; }
   }
   // ice cubes can be part-way between cells, so they are checked on their own
@@ -3899,22 +3925,39 @@ function blockTone(b) {
   return [(h + 360) % 360, sat, l, Math.min(1.5, raw)];
 }
 function colorFor(b) { const [h, sat, l] = blockTone(b); return `hsl(${h},${sat}%,${l + (b.flash > 0 ? 18 : 0)}%)`; }
+// Candy look: rounded corners (see candyRadius), a radial body lit from the top-left, a glossy
+// shine over the top half, a soft shadow inside the bottom edge and a light rim.
+// a polygon's outline with its corners rounded to radius r
+function roundPoly(p, r) {
+  const n = p.length, a = p[n - 1], b = p[0];
+  ctx.beginPath(); ctx.moveTo((a[0] + b[0]) / 2, (a[1] + b[1]) / 2);
+  for (let i = 0; i < n; i++) { const q = p[i], q2 = p[(i + 1) % n]; ctx.arcTo(q[0], q[1], q2[0], q2[1], r); }
+  ctx.closePath();
+}
 function drawBlockBody(b, p) {
-  const [h, sat, l0, t] = blockTone(b), l = l0 + (b.flash > 0 ? 18 : 0);
-  const path = () => { ctx.beginPath(); ctx.moveTo(p[0][0], p[0][1]); for (let i = 1; i < p.length; i++) ctx.lineTo(p[i][0], p[i][1]); ctx.closePath(); };
-  const g = ctx.createLinearGradient(0, b.r, 0, b.r + 1);
-  g.addColorStop(0, `hsl(${h},${sat}%,${Math.min(85, l + 14)}%)`);
-  g.addColorStop(0.55, `hsl(${h},${sat}%,${l}%)`);
-  g.addColorStop(1, `hsl(${h},${sat}%,${Math.max(8, l - 14)}%)`);
+  const [h, sat, l0, t] = blockTone(b), l = l0 + (b.flash > 0 ? 18 : 0), r = candyRadius(p);
+  const [cx, cy] = polyCentroid(p);
+  const g = ctx.createRadialGradient(cx - 0.1, cy - 0.15, 0.05, cx, cy, 0.75);
+  g.addColorStop(0, `hsl(${h},${sat}%,${Math.min(85, l + 16)}%)`);
+  g.addColorStop(0.6, `hsl(${h},${sat}%,${l}%)`);
+  g.addColorStop(1, `hsl(${h},${sat}%,${Math.max(8, l - 16)}%)`);
   ctx.save();
   if (t > 0.6) { ctx.shadowColor = `hsl(${h},100%,60%)`; ctx.shadowBlur = (t - 0.6) * 0.5 * scale * dpr; }
-  path(); ctx.fillStyle = g; ctx.fill();
+  roundPoly(p, r); ctx.fillStyle = g; ctx.fill();
   ctx.restore();
-  // rim, then a soft highlight along the top edge
-  path(); ctx.lineWidth = 0.045; ctx.strokeStyle = `hsl(${h},${sat}%,${Math.min(88, l + 26)}%)`; ctx.stroke();
-  if (b.shape !== 'tri') {
-    ctx.strokeStyle = 'rgba(255,255,255,0.28)'; ctx.lineWidth = 0.035;
-    ctx.beginPath(); ctx.moveTo(p[0][0] + 0.07, p[0][1] + 0.06); ctx.lineTo(p[1][0] - 0.07, p[1][1] + 0.06); ctx.stroke();
+  ctx.save(); roundPoly(p, r); ctx.clip();
+  // the shine: a pale ellipse over the top half, fading downwards
+  const sg = ctx.createLinearGradient(0, b.r, 0, b.r + 0.5);
+  sg.addColorStop(0, 'rgba(255,255,255,0.55)'); sg.addColorStop(1, 'rgba(255,255,255,0.05)');
+  ctx.fillStyle = sg; ctx.beginPath(); ctx.ellipse(b.c + 0.5, b.r - 0.02, 0.62, 0.42, 0, 0, Math.PI * 2); ctx.fill();
+  // soft shadow just inside the bottom edge
+  ctx.translate(0, -0.03); roundPoly(p, r);
+  ctx.lineWidth = 0.08; ctx.strokeStyle = `hsla(${h},${sat}%,${Math.max(0, l - 22)}%,0.6)`; ctx.stroke();
+  ctx.restore();
+  roundPoly(p, r); ctx.lineWidth = 0.03; ctx.strokeStyle = `hsla(${h},${sat}%,${Math.min(100, l + 30)}%,0.9)`; ctx.stroke();
+  if (p.length === 4) {   // a glint in the top-left corner
+    ctx.fillStyle = 'rgba(255,255,255,0.85)';
+    ctx.beginPath(); ctx.arc(p[0][0] + 0.14, p[0][1] + 0.14, 0.035, 0, Math.PI * 2); ctx.fill();
   }
 }
 
@@ -4067,7 +4110,7 @@ function drawBlock(b, time) {
   if (b.ice) { drawIce(b, time); return; }
   if (b.bridge) { drawBridge(b, time); return; }
   const p = b.poly || blockPoly(b);
-  ctx.beginPath(); ctx.moveTo(p[0][0], p[0][1]); for (let i = 1; i < p.length; i++) ctx.lineTo(p[i][0], p[i][1]); ctx.closePath();
+  roundPoly(p, candyRadius(p));
   const sq = b.squash > 0 ? Math.sin(b.squash / 0.25 * Math.PI) * 0.12 : 0;
   if (sq) { ctx.save(); ctx.translate(0, (b.r + 1) * sq); ctx.scale(1, 1 - sq); }
   if (b.bomb || b.robot || b.cat || b.penguin || b.spore) {
