@@ -3727,7 +3727,7 @@ function undo() {
   if (!undoSnap || mode === 'run') return;
   Sound.play('undo');
   S = JSON.parse(undoSnap); S.barrels = S.barrels || 0; S.stats = S.stats || {}; S.flamingos = S.flamingos || []; S.eggs = S.eggs || []; S.power = S.power || { rocket: 0, missile: 0 }; oldChain(); undoSnap = null; mode = 'aim'; armed = false; freezeArmed = false; steerArmed = false;
-  rebuildMap(); save(); hide('over');
+  rebuildMap(); save(); hide('over'); hide('rescue'); rescueDeclined = false;
 }
 
 // ---------- simulation ----------
@@ -4919,6 +4919,7 @@ const canRescue = () => (S.barrels || 0) > RESCUE_MIN && !moonOver() && (S.block
 function offerRescue() {
   Sound.play('over');
   $('rescueInfo').innerHTML = `Blocks have reached the bottom. You have <b>${esc(S.barrels)}</b> ${iconSVG('dbl')} Double barrels.`;
+  $('rescueUndoBtn').style.display = undoSnap ? '' : 'none';
   show('rescue');
 }
 function rescue() {
@@ -4975,6 +4976,7 @@ $('confirmYes').onclick = () => { hide('confirm'); hide('menu'); paused = false;
 $('againBtn').onclick = () => { hide('over'); resetRun(); newGame(); };
 $('overUndoBtn').onclick = undo;
 $('rescueYes').onclick = rescue;
+$('rescueUndoBtn').onclick = undo;
 $('rescueNo').onclick = () => { hide('rescue'); rescueDeclined = true; showOver(); };
 $('undoBtn').onclick = undo;
 $('fastBtn').onclick = () => { fast = !fast; updateHud(); };
