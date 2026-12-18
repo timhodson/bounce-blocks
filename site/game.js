@@ -3887,22 +3887,42 @@ function blockTone(b) {
   return [(h + 360) % 360, sat, l, Math.min(1.5, raw)];
 }
 function colorFor(b) { const [h, sat, l] = blockTone(b); return `hsl(${h},${sat}%,${l + (b.flash > 0 ? 18 : 0)}%)`; }
+// Candy look: rounded corners, a radial body lit from the top-left, a glossy shine over the top
+// half, a soft shadow inside the bottom edge and a light rim. Triangles get smaller corners so
+// their sharp points don't shrink away.
+const CANDY_R = 0.14, CANDY_R_TRI = 0.05;
+function candyRadius(p) { return p.length === 3 ? CANDY_R_TRI : CANDY_R; }
+// a polygon's outline with its corners rounded to radius r
+function roundPoly(p, r) {
+  const n = p.length, a = p[n - 1], b = p[0];
+  ctx.beginPath(); ctx.moveTo((a[0] + b[0]) / 2, (a[1] + b[1]) / 2);
+  for (let i = 0; i < n; i++) { const q = p[i], q2 = p[(i + 1) % n]; ctx.arcTo(q[0], q[1], q2[0], q2[1], r); }
+  ctx.closePath();
+}
 function drawBlockBody(b, p) {
-  const [h, sat, l0, t] = blockTone(b), l = l0 + (b.flash > 0 ? 18 : 0);
-  const path = () => { ctx.beginPath(); ctx.moveTo(p[0][0], p[0][1]); for (let i = 1; i < p.length; i++) ctx.lineTo(p[i][0], p[i][1]); ctx.closePath(); };
-  const g = ctx.createLinearGradient(0, b.r, 0, b.r + 1);
-  g.addColorStop(0, `hsl(${h},${sat}%,${Math.min(85, l + 14)}%)`);
-  g.addColorStop(0.55, `hsl(${h},${sat}%,${l}%)`);
-  g.addColorStop(1, `hsl(${h},${sat}%,${Math.max(8, l - 14)}%)`);
+  const [h, sat, l0, t] = blockTone(b), l = l0 + (b.flash > 0 ? 18 : 0), r = candyRadius(p);
+  const [cx, cy] = polyCentroid(p);
+  const g = ctx.createRadialGradient(cx - 0.1, cy - 0.15, 0.05, cx, cy, 0.75);
+  g.addColorStop(0, `hsl(${h},${sat}%,${Math.min(85, l + 16)}%)`);
+  g.addColorStop(0.6, `hsl(${h},${sat}%,${l}%)`);
+  g.addColorStop(1, `hsl(${h},${sat}%,${Math.max(8, l - 16)}%)`);
   ctx.save();
   if (t > 0.6) { ctx.shadowColor = `hsl(${h},100%,60%)`; ctx.shadowBlur = (t - 0.6) * 0.5 * scale * dpr; }
-  path(); ctx.fillStyle = g; ctx.fill();
+  roundPoly(p, r); ctx.fillStyle = g; ctx.fill();
   ctx.restore();
-  // rim, then a soft highlight along the top edge
-  path(); ctx.lineWidth = 0.045; ctx.strokeStyle = `hsl(${h},${sat}%,${Math.min(88, l + 26)}%)`; ctx.stroke();
-  if (b.shape !== 'tri') {
-    ctx.strokeStyle = 'rgba(255,255,255,0.28)'; ctx.lineWidth = 0.035;
-    ctx.beginPath(); ctx.moveTo(p[0][0] + 0.07, p[0][1] + 0.06); ctx.lineTo(p[1][0] - 0.07, p[1][1] + 0.06); ctx.stroke();
+  ctx.save(); roundPoly(p, r); ctx.clip();
+  // the shine: a pale ellipse over the top half, fading downwards
+  const sg = ctx.createLinearGradient(0, b.r, 0, b.r + 0.5);
+  sg.addColorStop(0, 'rgba(255,255,255,0.55)'); sg.addColorStop(1, 'rgba(255,255,255,0.05)');
+  ctx.fillStyle = sg; ctx.beginPath(); ctx.ellipse(b.c + 0.5, b.r - 0.02, 0.62, 0.42, 0, 0, Math.PI * 2); ctx.fill();
+  // soft shadow just inside the bottom edge
+  ctx.translate(0, 0.03); roundPoly(p, r);
+  ctx.lineWidth = 0.08; ctx.strokeStyle = `hsla(${h},${sat}%,${Math.max(0, l - 22)}%,0.6)`; ctx.stroke();
+  ctx.restore();
+  roundPoly(p, r); ctx.lineWidth = 0.03; ctx.strokeStyle = `hsla(${h},${sat}%,${Math.min(100, l + 30)}%,0.9)`; ctx.stroke();
+  if (p.length === 4) {   // a glint in the top-left corner
+    ctx.fillStyle = 'rgba(255,255,255,0.85)';
+    ctx.beginPath(); ctx.arc(p[0][0] + 0.14, p[0][1] + 0.14, 0.035, 0, Math.PI * 2); ctx.fill();
   }
 }
 
@@ -4055,7 +4075,7 @@ function drawBlock(b, time) {
   if (b.ice) { drawIce(b, time); return; }
   if (b.bridge) { drawBridge(b, time); return; }
   const p = b.poly || blockPoly(b);
-  ctx.beginPath(); ctx.moveTo(p[0][0], p[0][1]); for (let i = 1; i < p.length; i++) ctx.lineTo(p[i][0], p[i][1]); ctx.closePath();
+  roundPoly(p, candyRadius(p));
   const sq = b.squash > 0 ? Math.sin(b.squash / 0.25 * Math.PI) * 0.12 : 0;
   if (sq) { ctx.save(); ctx.translate(0, (b.r + 1) * sq); ctx.scale(1, 1 - sq); }
   if (b.bomb || b.robot || b.cat || b.penguin || b.spore) {
