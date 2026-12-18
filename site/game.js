@@ -172,6 +172,7 @@ function spawnRow() {
     let hp = chance(0.25) ? L * 2 : L;
     const b = { id: S.nextId++, c, r: 0, hp, shape: 'sq' };
     if (L > 2 && chance(0.15)) { b.shape = 'tri'; b.o = rnd(4); }
+    else if (L >= SHAPE_FROM && chance(0.04)) { b.shape = chance(0.5) ? 'oct' : 'hex'; if (b.shape === 'hex') b.o = rnd(2); }
     else if (L > 3 && chance(0.07)) { b.bomb = L; b.bv = 2; }
     else if (L >= 15 && chance(0.04)) { b.robot = hp; }
     else if (L >= 10 && !S.cat && !S.peng && !S.blocks.some(x => x.cat || x.penguin) && chance(0.012)) { b.cat = true; }
@@ -510,9 +511,20 @@ function load() {
 }
 
 // ---------- geometry ----------
+// Now and then (from SHAPE_FROM) a block is a hexagon or an octagon instead. Their slanted faces
+// turn a ball through set angles: an octagon's corners at 45 degrees, a hexagon's faces at 60
+// degrees (flat top, points at the sides) or 30 degrees (point at the top and bottom).
+const SHAPE_FROM = 6, HEX_K = 0.5 / Math.sqrt(3), OCT_K = 1 / (2 + Math.SQRT2);
 function blockPoly(b) {
   if (b.ice) return icePoly(b);
   const x0 = b.c + M, x1 = b.c + (b.bridge ? 2 : 1) - M, y0 = b.r + M, y1 = b.r + 1 - M;
+  if (b.shape === 'hex' || b.shape === 'oct') {
+    const w = x1 - x0, xm = (x0 + x1) / 2, ym = (y0 + y1) / 2;
+    if (b.shape === 'oct') { const k = w * OCT_K; return [[x0 + k, y0], [x1 - k, y0], [x1, y0 + k], [x1, y1 - k], [x1 - k, y1], [x0 + k, y1], [x0, y1 - k], [x0, y0 + k]]; }
+    const k = w * HEX_K;
+    return b.o ? [[x0, y0 + k], [xm, y0], [x1, y0 + k], [x1, y1 - k], [xm, y1], [x0, y1 - k]]   // point at the top
+      : [[x0 + k, y0], [x1 - k, y0], [x1, ym], [x1 - k, y1], [x0 + k, y1], [x0, ym]];           // flat top
+  }
   if (b.shape !== 'tri') return [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
   switch (b.o) {
     case 0: return [[x0, y0], [x1, y1], [x0, y1]]; // right angle bottom-left
@@ -5280,6 +5292,8 @@ const TIPS = [
   { id: 'halve', help: 'halve', text: 'Halver: halves the blocks around it.', when: () => atItem(['halve']) },
   { id: 'freezeItem', help: 'freeze', text: 'Freeze: hit it to store a freeze you can use when things get tight.', when: () => atItem(['freeze']) },
   { id: 'pickup', help: 'rocket', text: 'A power-up! Hit it with a ball to collect it.', when: () => atItem(['rocketPU', 'missilePU', 'steerPU']) },
+  { id: 'shapes', help: 'basics', text: 'Hexagons and octagons have slanted sides that send balls off at set angles. Use them to bank shots into hard-to-reach places.',
+    when: () => atBlock(b => b.shape === 'hex' || b.shape === 'oct') },
   { id: 'bridge', help: 'bridge', text: 'Bridge: balls pass underneath it. Only hits on its two ends count, so come at it from the side.',
     when: () => { const b = S.blocks.find(b => b.bridge); return b ? atBoard(b.c + 1, b.r + 0.5) : null; } },
   { id: 'bomb', help: 'bomb', text: 'Bomb block: blasts the blocks around it when destroyed.', when: () => atBlock(b => b.bomb) },
