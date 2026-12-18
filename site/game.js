@@ -57,7 +57,7 @@ let idleT = 0, runTime = 0, realTime = 0, speedMult = 1, fast = false, acc = 0, 
 let beams = [], parts = [], flashes = [];
 let rockets = [], portalTurn = 0, portalBack = 0;
 let paused = false, shake = 0, shx = 0, shy = 0;
-let armed = false, freezeArmed = false, freezeSpent = false, doubleShot = false, clearedThisTurn = false, banner = null;
+let armed = false, freezeArmed = false, steerArmed = false, freezeSpent = false, doubleShot = false, clearedThisTurn = false, banner = null;
 
 // ---------- stats ----------
 // Each game keeps its own tallies in S.stats. When a game is finished with (a new game is
@@ -145,7 +145,7 @@ function statsTable(gameOver) {
 function newGame() {
   commitGame();
   S = { level: 1, balls: 1, launchX: W / 2, nextId: 1, blocks: [], items: [], barrels: 0, robots: [], stats: {}, flamingos: [], eggs: [], power: { rocket: 0, missile: 0 } };
-  armed = false; freezeArmed = false;
+  armed = false; freezeArmed = false; steerArmed = false;
   spawnRow();
   rebuildMap();
   undoSnap = null;
@@ -811,7 +811,7 @@ function triggerItem(it, ball) {
     case 'steerPU':
       S.power.steer = (S.power.steer || 0) + STEER_SHOTS; removeItem(it);
       burst(cx, cy, '#5ff0e0', 18);
-      floatText(cx, cy - 0.3, `{steer} Steer the stream · ${STEER_SHOTS} shots`, '#5ff0e0');
+      floatText(cx, cy - 0.3, `{steer} ${STEER_SHOTS} steers stored`, '#5ff0e0');
       updateHud(); break;
     case 'rocketPU': case 'missilePU': {
       const k = it.kind === 'rocketPU' ? 'rocket' : 'missile';
@@ -1188,8 +1188,8 @@ function drawUfo(u, time) {
 // lasts for your next 3 shots: 1 ball in 20 is a rocket (big damage), 1 in 30 a guided missile
 // that homes in on a block and destroys it, wherever you aimed, up to MISSILE_MAX a shot.
 const ROCKET_EVERY = 20, MISSILE_EVERY = 30, MISSILE_MAX = 3, PU_SHOTS = 3;
-// Rarest of all: the steering joystick. For 2 shots you can drag while the stream is still
-// coming out to change where the rest of the balls go. Random reveals are rare (0.25%), but if
+// Rarest of all: the steering joystick. It stores 2 steers; tap its button before a shot to use one,
+// then drag while the stream is still coming out to change where the rest of the balls go. Random reveals are rare (0.25%), but if
 // one hasn't turned up for STEER_GAP levels the next block destroyed is sure to hide one.
 const STEER_SHOTS = 2, STEER_GAP = 70;
 // freezes are stored when collected and used when the player chooses; at most this many at once
@@ -3653,7 +3653,7 @@ function fire(dx, dy) {
   S.power ||= { rocket: 0, missile: 0 };
   rocketShot = S.power.rocket > 0; if (rocketShot) S.power.rocket--;
   missileShot = S.power.missile > 0; if (missileShot) S.power.missile--;
-  steerShot = S.power.steer > 0; if (steerShot) S.power.steer--; steering = false;
+  steerShot = steerArmed && S.power.steer > 0; if (steerShot) S.power.steer--; steering = false; steerArmed = false;
   launchIdx = 0;
   doubleShot = armed && S.barrels > 0;
   if (doubleShot) S.barrels--;
@@ -3726,7 +3726,7 @@ function recall() { if (mode === 'run') { queue = 0; balls = []; endTurn(); } }
 function undo() {
   if (!undoSnap || mode === 'run') return;
   Sound.play('undo');
-  S = JSON.parse(undoSnap); S.barrels = S.barrels || 0; S.stats = S.stats || {}; S.flamingos = S.flamingos || []; S.eggs = S.eggs || []; S.power = S.power || { rocket: 0, missile: 0 }; oldChain(); undoSnap = null; mode = 'aim'; armed = false; freezeArmed = false;
+  S = JSON.parse(undoSnap); S.barrels = S.barrels || 0; S.stats = S.stats || {}; S.flamingos = S.flamingos || []; S.eggs = S.eggs || []; S.power = S.power || { rocket: 0, missile: 0 }; oldChain(); undoSnap = null; mode = 'aim'; armed = false; freezeArmed = false; steerArmed = false;
   rebuildMap(); save(); hide('over');
 }
 
@@ -3888,9 +3888,9 @@ fillIcons();   // the icons in index.html (pause, undo, help text…)
   if (document.getElementById('status')) return;
   const old = document.getElementById('dblBtn'); if (old) old.remove();   // button from older pages
   const st = document.createElement('style');
-  st.textContent = "  #status { width:100%; max-width:var(--w,480px); display:flex; align-items:center; gap:6px; padding:0 12px 6px; min-height:34px; overflow:hidden; }\n  #chips { display:flex; gap:6px; flex:1 1 auto; min-width:0; overflow-x:auto; scrollbar-width:none; -webkit-overflow-scrolling:touch; }\n  #chips::-webkit-scrollbar { display:none; }\n  #chips.more { -webkit-mask-image:linear-gradient(to right, #000 calc(100% - 28px), transparent); mask-image:linear-gradient(to right, #000 calc(100% - 28px), transparent); }\n  #status.compact .chip { padding:3px 6px 3px 5px; gap:3px; }\n  #status.compact .chip small { display:none; }\n  #chips .chip { cursor:pointer; }\n  #chipTip { position:fixed; z-index:5; left:0; right:0; margin:0 auto; width:fit-content; max-width:min(92vw, 420px); padding:8px 12px; border-radius:12px;\n    background:#1d1636; border:1px solid #3a2f5c; color:var(--text); font-size:14px; line-height:1.3; text-align:center; pointer-events:none;\n    opacity:0; transition:opacity .15s; box-shadow:0 6px 20px rgba(0,0,0,.5); }\n  #chipTip.show { opacity:1; }\n  .chip { display:flex; align-items:center; gap:5px; padding:3px 9px 3px 6px; border-radius:10px; font-size:12px; line-height:1;\n    background:#1d1636; border:1px solid #3a2f5c; color:var(--muted); white-space:nowrap; flex:0 0 auto; }\n  .chip b { font-family:'Russo One', sans-serif; font-weight:400; font-size:14px; color:var(--text); }\n  .chip small { font-size:10px; text-transform:uppercase; letter-spacing:.04em; }\n  .chip .ci { font-size:15px; }\n  #dblBtn { font-weight:400; }\n  #dblBtn.empty { opacity:.4; }\n  #dblBtn.ready { border-color:#ffd54a; color:#ffd54a; box-shadow:0 0 0 1px rgba(255,213,74,.25); }\n  #dblBtn.armed { background:#ffd54a; border-color:#ffd54a; color:#1a1300; }\n  #dblBtn.armed b { color:#1a1300; }\n  #frzBtn { font-weight:400; flex:0 0 auto; }\n  #frzBtn.off { display:none; }\n  #frzBtn.ready { border-color:#9ad7ff; color:#bfe6ff; }\n  #frzBtn.danger { animation:frzPulse 1s ease-in-out infinite; }\n  @keyframes frzPulse { 50% { box-shadow:0 0 0 3px rgba(154,215,255,.55); } }\n  #frzBtn.armed { background:#9ad7ff; border-color:#9ad7ff; color:#0d2236; animation:none; }\n  #frzBtn.armed b { color:#0d2236; }\n  .chip.ufo { border-color:#7fdc5c; color:#9dff7a; }\n  .chip.fever { border-color:#ff7eb6; color:#ff9fc9; }\n  .chip.chain { border-color:#8fe03a; color:#c4ff8a; }\n  .chip.cat { border-color:#ffc078; color:#ffd3a3; }\n  .chip.peng { border-color:#8fd3ff; color:#bfe6ff; }\n  .chip.bean { border-color:#5fcf4f; color:#9cf07a; }\n  .chip.moon { border-color:#ff5a4a; color:#ff9a8a; }\n  .chip.printer { border-color:#3dff9a; color:#9dffc8; }\n  .chip.ice { border-color:#9ad7ff; color:#cfefff; }\n  .chip.rocket { border-color:#ff7a3d; color:#ffab7a; }\n  .chip.missile { border-color:#ff5a6e; color:#ff9aa6; }\n  .chip.steer { border-color:#5ff0e0; color:#9ff7ee; }\n";
+  st.textContent = "  #status { width:100%; max-width:var(--w,480px); display:flex; align-items:center; gap:6px; padding:0 12px 6px; min-height:34px; overflow:hidden; }\n  #chips { display:flex; gap:6px; flex:1 1 auto; min-width:0; overflow-x:auto; scrollbar-width:none; -webkit-overflow-scrolling:touch; }\n  #chips::-webkit-scrollbar { display:none; }\n  #chips.more { -webkit-mask-image:linear-gradient(to right, #000 calc(100% - 28px), transparent); mask-image:linear-gradient(to right, #000 calc(100% - 28px), transparent); }\n  #status.compact .chip { padding:3px 6px 3px 5px; gap:3px; }\n  #status.compact .chip small { display:none; }\n  #chips .chip { cursor:pointer; }\n  #chipTip { position:fixed; z-index:5; left:0; right:0; margin:0 auto; width:fit-content; max-width:min(92vw, 420px); padding:8px 12px; border-radius:12px;\n    background:#1d1636; border:1px solid #3a2f5c; color:var(--text); font-size:14px; line-height:1.3; text-align:center; pointer-events:none;\n    opacity:0; transition:opacity .15s; box-shadow:0 6px 20px rgba(0,0,0,.5); }\n  #chipTip.show { opacity:1; }\n  .chip { display:flex; align-items:center; gap:5px; padding:3px 9px 3px 6px; border-radius:10px; font-size:12px; line-height:1;\n    background:#1d1636; border:1px solid #3a2f5c; color:var(--muted); white-space:nowrap; flex:0 0 auto; }\n  .chip b { font-family:'Russo One', sans-serif; font-weight:400; font-size:14px; color:var(--text); }\n  .chip small { font-size:10px; text-transform:uppercase; letter-spacing:.04em; }\n  .chip .ci { font-size:15px; }\n  #dblBtn { font-weight:400; }\n  #dblBtn.empty { opacity:.4; }\n  #dblBtn.ready { border-color:#ffd54a; color:#ffd54a; box-shadow:0 0 0 1px rgba(255,213,74,.25); }\n  #dblBtn.armed { background:#ffd54a; border-color:#ffd54a; color:#1a1300; }\n  #dblBtn.armed b { color:#1a1300; }\n  #frzBtn { font-weight:400; flex:0 0 auto; }\n  #frzBtn.off { display:none; }\n  #frzBtn.ready { border-color:#9ad7ff; color:#bfe6ff; }\n  #frzBtn.danger { animation:frzPulse 1s ease-in-out infinite; }\n  @keyframes frzPulse { 50% { box-shadow:0 0 0 3px rgba(154,215,255,.55); } }\n  #frzBtn.armed { background:#9ad7ff; border-color:#9ad7ff; color:#0d2236; animation:none; }\n  #frzBtn.armed b { color:#0d2236; }\n  #strBtn { font-weight:400; flex:0 0 auto; }\n  #strBtn.off { display:none; }\n  #strBtn.ready { border-color:#5ff0e0; color:#9ff7ee; }\n  #strBtn.armed { background:#5ff0e0; border-color:#5ff0e0; color:#0b2a28; }\n  #strBtn.armed b { color:#0b2a28; }\n  .chip.ufo { border-color:#7fdc5c; color:#9dff7a; }\n  .chip.fever { border-color:#ff7eb6; color:#ff9fc9; }\n  .chip.chain { border-color:#8fe03a; color:#c4ff8a; }\n  .chip.cat { border-color:#ffc078; color:#ffd3a3; }\n  .chip.peng { border-color:#8fd3ff; color:#bfe6ff; }\n  .chip.bean { border-color:#5fcf4f; color:#9cf07a; }\n  .chip.moon { border-color:#ff5a4a; color:#ff9a8a; }\n  .chip.printer { border-color:#3dff9a; color:#9dffc8; }\n  .chip.ice { border-color:#9ad7ff; color:#cfefff; }\n  .chip.rocket { border-color:#ff7a3d; color:#ffab7a; }\n  .chip.missile { border-color:#ff5a6e; color:#ff9aa6; }\n  .chip.steer { border-color:#5ff0e0; color:#9ff7ee; }\n";
   document.head.appendChild(st);
-  document.getElementById('hud').insertAdjacentHTML('afterend', '<div id="status">\n    <button id="dblBtn" class="chip" aria-label="Double barrel: tap to arm"><span class="ci">' + iconSVG('dbl') + '</span><span><b id="dblN">0</b> <small>Double barrel</small></span></button>\n    <button id="frzBtn" class="chip" aria-label="Freeze: tap to use on this shot"><span class="ci">' + iconSVG('snow') + '</span><span><b id="frzN">0</b> <small>Freeze</small></span></button>\n    <span id="chips"></span>\n  </div>');
+  document.getElementById('hud').insertAdjacentHTML('afterend', '<div id="status">\n    <button id="dblBtn" class="chip" aria-label="Double barrel: tap to arm"><span class="ci">' + iconSVG('dbl') + '</span><span><b id="dblN">0</b> <small>Double barrel</small></span></button>\n    <button id="frzBtn" class="chip" aria-label="Freeze: tap to use on this shot"><span class="ci">' + iconSVG('snow') + '</span><span><b id="frzN">0</b> <small>Freeze</small></span></button>\n    <button id="strBtn" class="chip off" aria-label="Steer: tap to use on this shot"><span class="ci">' + iconSVG('steer') + '</span><span><b id="strN">0</b> <small>Steer</small></span></button>\n    <span id="chips"></span>\n  </div>');
   document.body.insertAdjacentHTML('beforeend', '<div id="chipTip" role="status" aria-live="polite"></div>');
 })();
 const cv = document.getElementById('c');
@@ -4907,7 +4907,8 @@ function updateHud() {
   updateStatus();
   $('hint').textContent = mode === 'run' ? (steerShot && queue > 0 ? 'Drag to steer the stream' : doubleShot ? 'Double barrel!' : speedNote) : mode === 'over' ? 'Game over'
     : armed && freezeArmed ? 'Double barrel and freeze ready' : armed ? 'Double barrel ready: aim and fire'
-    : freezeArmed ? 'Freeze ready: nothing moves after this shot' : 'Drag to aim, let go to fire';
+    : freezeArmed ? 'Freeze ready: nothing moves after this shot'
+    : steerArmed ? 'Steer ready: fire, then drag to steer the stream' : 'Drag to aim, let go to fire';
 }
 // Last chance: when blocks come off the bottom and you hold more than RESCUE_MIN Double barrels,
 // you're offered to spend RESCUE_COST of them to blast those blocks away and keep playing.
@@ -4982,6 +4983,8 @@ function toggleDouble() { if (mode === 'aim' && S.barrels > 0) { armed = !armed;
 $('dblBtn').onclick = toggleDouble;
 function toggleFreeze() { if (mode === 'aim' && S.freezes > 0) { freezeArmed = !freezeArmed; if (freezeArmed) Sound.play('freeze'); updateHud(); } }
 $('frzBtn').onclick = toggleFreeze;
+function toggleSteer() { if (mode === 'aim' && S.power && S.power.steer > 0) { steerArmed = !steerArmed; if (steerArmed) Sound.play('arm'); updateHud(); } }
+$('strBtn').onclick = toggleSteer;
 function soundLabel() { $('soundBtn').innerHTML = Sound.on ? iconSVG('soundOn') + ' Sound: on' : iconSVG('soundOff') + ' Sound: off'; }
 $('soundBtn').onclick = () => { Sound.toggle(); soundLabel(); };
 soundLabel();
@@ -5016,13 +5019,14 @@ function updateStatus() {
   const pw = S.power || {}, live = mode === 'run';
   if (pw.rocket || (live && rocketShot)) chips.push(['rocket', 'rocket', pw.rocket, turns(pw.rocket, 'shot', 'shots') + ' left', 'Rocket balls: 1 ball in 20 hits much harder']);
   if (pw.missile || (live && missileShot)) chips.push(['missile', 'missile', pw.missile, turns(pw.missile, 'shot', 'shots') + ' left', 'Guided missiles: 1 ball in 30 hunts down a block, up to 3 a shot']);
-  if (pw.steer || (live && steerShot)) chips.push(['steer', 'steer', pw.steer || 0, turns(pw.steer, 'shot', 'shots') + ' left', 'Steering joystick: drag while the balls are coming out to steer the rest']);
   const cls = n === 0 ? 'empty' : armed ? 'armed' : mode === 'aim' ? 'ready' : '';
   // freeze button: only while one is stored; it pulses when the bottom row is in danger
   const fz = S.freezes || 0, m = moon();
   const danger = mode === 'aim' && (S.blocks.some(b => b.r >= ROWS - 1 && !b.ice) || (m && m.r0 + 3 >= ROWS) || (printer() && printer().done && printer().r0 + 2 >= ROWS));
   const fcls = fz === 0 ? 'off' : freezeArmed ? 'armed' : mode === 'aim' ? 'ready' + (danger ? ' danger' : '') : '';
-  const key = n + cls + fz + fcls + JSON.stringify(chips);
+  // steer button: only while one is stored, or while a steered stream is still coming out
+  const sn = pw.steer || 0, scls = steerArmed ? 'armed' : sn === 0 && !(live && steerShot) ? 'off' : mode === 'aim' ? 'ready' : live && steerShot ? 'armed' : '';
+  const key = n + cls + fz + fcls + sn + scls + JSON.stringify(chips);
   if (key === statusShown) return;
   const grew = chips.length > chipTips.length;
   statusShown = key;
@@ -5031,6 +5035,8 @@ function updateStatus() {
   $('dblBtn').className = 'chip ' + cls;
   $('frzN').textContent = fz;
   $('frzBtn').className = 'chip ' + fcls;
+  $('strN').textContent = sn;
+  $('strBtn').className = 'chip ' + scls;
   $('chips').innerHTML = chips.map(([k, ic, v, l, tip], i) =>
     `<span class="chip ${k}" data-i="${i}" role="button" tabindex="0" aria-label="${esc(v)} ${l}. ${esc(tip)}"><span class="ci">${iconSVG(ic)}</span><span><b>${esc(v)}</b> <small>${l}</small></span></span>`).join('');
   if (grew) $('chips').scrollLeft = 0;   // a new arrival may be urgent: show the start of the row
@@ -5297,7 +5303,7 @@ const TIPS = [
   { id: 'pengBlock', help: 'penguin', text: 'Penguin block: break it and penguins come to build an igloo.', when: () => atBlock(b => b.penguin) },
   { id: 'rocket', help: 'rocket', text: 'Rocket balls: for your next 3 shots, 1 ball in 20 hits much harder.', when: () => S.power && S.power.rocket > 0 && atChip('rocket') },
   { id: 'missile', help: 'missile', text: 'Guided missiles: for your next 3 shots, 1 ball in 30 hunts down a block.', when: () => S.power && S.power.missile > 0 && atChip('missile') },
-  { id: 'steer', help: 'steer', text: 'Steering joystick: on your next 2 shots, drag while the balls are coming out to steer the rest.', when: () => S.power && S.power.steer > 0 && atChip('steer') },
+  { id: 'steer', help: 'steer', text: 'Steers stored. Tap {steer} Steer before a shot, then drag while the balls are coming out to steer the rest.', when: () => S.power && S.power.steer > 0 && atEl($('strBtn')) },
   { id: 'dbl', basic: true, help: 'basics', text: 'You have a Double barrel! Tap {dbl} before a shot to fire two streams at once.', when: () => S.barrels > 0 && atEl($('dblBtn')) },
   { id: 'freezeStored', help: 'freeze', text: 'Freeze stored. Tap it before a shot: after that shot nothing moves down.', when: () => S.freezes > 0 && atEl($('frzBtn')) },
   { id: 'chips', basic: true, help: 'basics', text: 'Tap a chip to see what it means.', when: () => atEl($('chips').firstElementChild) },
