@@ -4865,25 +4865,32 @@ function steerTo() {
   if (!steering || !aim || !aim.valid || queue <= 0) return;
   const l = Math.hypot(aim.dx, aim.dy); aimDir = [aim.dx / l, aim.dy / l];
 }
-let aimDown = null;
+// A press that starts on the Double barrel sign beside the cannon only ever arms or disarms it:
+// it never starts an aim, so it can't fire a shot by accident. Let go on the sign to toggle;
+// slide off it first to cancel.
+let signPress = false;
+function onSign(e, pad = 0) {
+  const h = cannon.hit; if (!h) return false;
+  const [x, y] = toGame(e);
+  return x > h.x0 - pad && x < h.x1 + pad && y > h.y0 - pad && y < h.y1 + pad;
+}
 cv.addEventListener('pointerdown', e => {
   if (paused) return;
   if (mode === 'run' && steerShot && queue > 0) { steering = true; cv.setPointerCapture(e.pointerId); setAim(e); steerTo(); return; }
   if (mode !== 'aim') return;
-  cv.setPointerCapture(e.pointerId); setAim(e);
-  aimDown = toGame(e);
+  cv.setPointerCapture(e.pointerId);
+  if ((S.barrels > 0 || armed) && onSign(e)) { signPress = true; aim = null; return; }
+  setAim(e);
 });
 cv.addEventListener('pointermove', e => { if (aim) { setAim(e); steerTo(); } });
 cv.addEventListener('pointerup', e => {
+  if (signPress) { signPress = false; if (onSign(e, 0.15)) toggleDouble(); return; }
   if (!aim) return;
   if (steering) { steering = false; aim = null; return; }
   const a = aim; aim = null;
-  // a tap (not a drag) on the ball-count signs arms or disarms a Double barrel instead of firing
-  const [ux, uy] = toGame(e), h = cannon.hit, dn = aimDown; aimDown = null;
-  if (mode === 'aim' && h && dn && Math.hypot(ux - dn[0], uy - dn[1]) < 0.25 && ux > h.x0 && ux < h.x1 && uy > h.y0 && uy < h.y1) { toggleDouble(); return; }
   if (mode === 'aim' && a.valid) fire(a.dx, a.dy);
 });
-cv.addEventListener('pointercancel', () => { aim = null; steering = false; });
+cv.addEventListener('pointercancel', () => { aim = null; steering = false; signPress = false; });
 
 // ---------- UI ----------
 const $ = id => document.getElementById(id);
